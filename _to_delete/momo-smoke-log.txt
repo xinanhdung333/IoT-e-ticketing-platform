@@ -1,0 +1,7 @@
+PASS  declined result does not mark paid  -> code 1006
+PASS  tampered signature is rejected  -> invalid_momo_signature
+PASS  signed success marks paid and returns the API key once  -> {"paid":true,"keys":["id","userId","appName","website","callbackUrl","plan","duration","quota","scopes","total","status","payosPaymentId","activeUntil","pendingRenewalMonths","pendingRenewalAmount","hardwareGates","hardwareUnitPrice","shipping","apiKeyPrefix","signingEnabled","billingMode","createUnitPrice","verifyUnitPrice","commissionRateOverrideBp","createdAt","updatedAt","api_key_once"],"key":"sq_live_"}
+PASS  replay: no key again, no secrets in response
+PASS  order is ACTIVE in the database  -> ACTIVE
+
+ALL PASSED

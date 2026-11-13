@@ -2,17 +2,17 @@
 
 import { ReactNode, useState } from "react";
 import Link from "next/link";
-import { Braces, Copy, KeyRound, Loader2, LockKeyhole, Play, ShieldCheck, Webhook, Zap, Fingerprint, Radio, RefreshCw } from "lucide-react";
+import { Braces, Copy, KeyRound, Loader2, LockKeyhole, Play, ShieldCheck, Webhook, Zap, Fingerprint } from "lucide-react";
 import { api, money } from "@/lib/api";
 import { PaymentMethod, PaymentMethodSelect } from "@/components/payment-method-select";
 
 const plans = {
-  starter: { label: "Starter", price: 199000, quota: 5000, rate: "60 req/phut", mode: "Online only - Dùng HMAC" },
-  business: { label: "Business", price: 499000, quota: 30000, rate: "600 req/phut", mode: "Có Offline - HMAC + RSA" }
+  starter: { label: "Starter", price: 199000, quota: 5000, rate: "60 req/phut", mode: "Ký Ed25519 · xác minh online" },
+  business: { label: "Business", price: 499000, quota: 30000, rate: "600 req/phut", mode: "Ed25519 + webhook, ký HMAC request, IP whitelist" }
 } as const;
 
-const hmacTooltip = "Server tự ký và tự verify bằng QR_JWT_SECRET trong ENV. Không bao giờ rời khỏi server nên an toàn, rất nhanh, QR ngắn gọn. Phù hợp cho web/app luôn có mạng.";
-const rsaTooltip = "Để check-in khi mất mạng. Backend ký bằng Private Key RSA của tenant, gate chỉ giữ Public Key để verify. Dù gate bị hack cũng không tạo được vé giả. Vì phải quản lý cặp khóa, mã hóa bằng KMS và sync revoked-delta nên chi phí vận hành cao hơn.";
+const hmacTooltip = "Mỗi gói thuê có một cặp khóa Ed25519 riêng. Khóa bí mật được mã hóa và không rời server; cổng quét chỉ cần khóa công khai nên không thể làm giả mã. QR gọn, xác minh nhanh.";
+const rsaTooltip = "Business thêm các lớp bảo vệ cho hệ thống tích hợp: webhook báo mỗi lượt quét, ký HMAC từng request gọi API, giới hạn IP được gọi, quota và tốc độ cao hơn.";
 
 const scopeOptions = [
   { value: "qr:create", label: "Tạo QR" },
@@ -26,7 +26,6 @@ export default function ApiRentalPage() {
   const [selectedScopes, setSelectedScopes] = useState<string[]>(scopeOptions.map((scope) => scope.value));
   const [submitting, setSubmitting] = useState(false);
   const [message, setMessage] = useState("");
-  const [enableOfflineRsa, setEnableOfflineRsa] = useState(false);
   const [testKey, setTestKey] = useState("");
   const [resourceType, setResourceType] = useState("iot_device");
   const [resourceId, setResourceId] = useState("door-001-session");
@@ -44,9 +43,6 @@ export default function ApiRentalPage() {
     const callbackUrl = String(formData.get("callback_url") ?? "").trim();
     if (!appName) return setMessage("Vui lòng nhập tên website/app.");
     if (!selectedScopes.length) return setMessage("Vui lòng chọn ít nhất một scope.");
-    if (enableOfflineRsa && !confirm("Bạn đang bật chế độ ký RSA cho tenant này. Sau khi bật, KHÔNG THỂ TẮT LẠI. Tiếp tục?")) {
-      return;
-    }
     setSubmitting(true);
     try {
       const result = await api<{ payment_url: string }>("/api-rentals", {
@@ -54,7 +50,6 @@ export default function ApiRentalPage() {
         body: JSON.stringify({ app_name: appName, website, callback_url: callbackUrl, plan, duration, scopes: selectedScopes, payment_method: paymentMethod })
       });
       const paymentUrl = new URL(result.payment_url, window.location.origin);
-      if (enableOfflineRsa) paymentUrl.searchParams.set("enable_offline_rsa", "1");
       window.location.href = paymentUrl.toString();
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Không tạo được đơn thuê API.");
@@ -125,7 +120,6 @@ export default function ApiRentalPage() {
                   onClick={() => {
                     const nextPlan = value as keyof typeof plans;
                     setPlan(nextPlan);
-                    setEnableOfflineRsa(nextPlan === "business");
                   }}
                 >
                   <div className="flex items-start justify-between gap-2">
@@ -150,8 +144,8 @@ export default function ApiRentalPage() {
           <div className="rounded-lg border border-zinc-200 bg-zinc-50 p-3.5">
             <p className="text-[11px] font-semibold uppercase tracking-wide text-zinc-500">Bao gồm trong gói</p>
             <div className="mt-2.5 flex flex-wrap gap-2 text-xs">
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-white px-3 py-1 font-medium text-emerald-700"><span className="h-1.5 w-1.5 rounded-full bg-emerald-500"></span> HMAC (qrJwt)</span>
-              <span className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 font-medium transition ${plan === "business" ? "border-amber-300 bg-amber-50 text-amber-800" : "border-zinc-200 bg-white text-zinc-400 opacity-60"}`}><span className={`h-1.5 w-1.5 rounded-full ${plan === "business" ? "bg-violet-500" : "bg-zinc-300"}`}></span> RSA Offline (+300k)</span>
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-white px-3 py-1 font-medium text-emerald-700"><span className="h-1.5 w-1.5 rounded-full bg-emerald-500"></span> Chữ ký Ed25519 (qrJwt)</span>
+              <span className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 font-medium transition ${plan === "business" ? "border-amber-300 bg-amber-50 text-amber-800" : "border-zinc-200 bg-white text-zinc-400 opacity-60"}`}><span className={`h-1.5 w-1.5 rounded-full ${plan === "business" ? "bg-violet-500" : "bg-zinc-300"}`}></span> Webhook · HMAC request · IP whitelist</span>
             </div>
           </div>
 
@@ -169,52 +163,18 @@ export default function ApiRentalPage() {
             </div>
           </div>
 
-          {plan === "business" && <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
-            <div className="flex items-start gap-3">
-              <ShieldCheck className="mt-0.5 shrink-0" size={18} />
-              <div>
-                <b>Cấu hình Gate Offline</b>
-                <p className="mt-1 leading-6">Sau khi thanh toán, gate Business có thể đồng bộ public key và danh sách revoke:</p>
-                <code className="mt-2 block rounded bg-white/70 px-2 py-1 text-xs">GET /api/v1/gates/public-key</code>
-                <code className="mt-1 block rounded bg-white/70 px-2 py-1 text-xs">GET /api/v1/gates/revoked-delta</code>
-                <p className="mt-2 text-xs opacity-80">Gate chỉ giữ public key; hãy sync revoked-delta trước khi mở cổng.</p>
-              </div>
-            </div>
-          </div>}
-
-          {plan === "business" && <div className="rounded-lg border border-zinc-200 bg-zinc-50 p-4">
-            <label className="flex items-start gap-3 text-sm font-medium text-zinc-700">
-              <input
-                type="checkbox"
-                className="mt-1"
-                checked={enableOfflineRsa}
-                onChange={(event) => setEnableOfflineRsa(event.target.checked)}
-              />
-              <span className="flex-1">
-                Bật chế độ ký RSA (public key rời khỏi hệ thống của bạn)
-              </span>
-              <InfoTooltip align="right" label={rsaTooltip} />
-            </label>
-            {enableOfflineRsa && (
-              <p className="mt-2 text-xs font-medium text-amber-700">
-                ⚠️ Bạn đã chọn bật chế độ này - sau khi thanh toán xong sẽ không thể tắt lại.
-              </p>
-            )}
-          </div>}
-
           <PaymentMethodSelect value={paymentMethod} onChange={setPaymentMethod} />
           <div className="rounded-lg border border-zinc-200 bg-zinc-50 p-4 text-sm"><div className="flex justify-between gap-3"><span className="text-zinc-500">Thanh toán demo</span><b className="text-[15px]">{money(total)}</b></div></div>
           <button className="btn btn-primary h-11 text-[14px] font-semibold" disabled={submitting}>{submitting ? <Loader2 size={16} className="animate-spin" /> : <KeyRound size={16} />} Thanh toán và cấp key</button>
           </form>
 
-          {plan === "business" && <OfflineGateIntro />}
 
           <section className="panel p-5">
             <h2 className="font-semibold">Response JSON mẫu sau khi cấp mã</h2>
-            <p className="mt-1 text-sm text-zinc-600">Business có thêm mã dành cho gate offline.</p>
+            <p className="mt-1 text-sm text-zinc-600">Mọi gói đều nhận mã ký Ed25519 bằng khóa riêng của gói thuê.</p>
             <pre className="mt-4 overflow-auto rounded-lg bg-zinc-950 p-4 text-xs leading-6 text-zinc-100">{JSON.stringify(plan === "business"
-              ? { qrJwt: "eyJ... (HMAC - HS256)", qrOfflineJwt: "eyJ... (RSA - RS256, +300k/tháng)" }
-              : { qrJwt: "eyJ... (HMAC - HS256 - Đã bao gồm)" }, null, 2)}</pre>
+              ? { qr_jwt: "eyJ2IjoxLCJ0eXAiOiJ4cXIi... (Ed25519)", signature: "ed25519", ticket_code: "SQR-9F2C...", webhook: "qr.created" }
+              : { qr_jwt: "eyJ2IjoxLCJ0eXAiOiJ4cXIi... (Ed25519)", signature: "ed25519", ticket_code: "SQR-9F2C..." }, null, 2)}</pre>
           </section>
 
           <section className="panel p-5">
@@ -308,18 +268,14 @@ function KeyCompareTable({ activePlan }: { activePlan?: string }) {
     <div className="overflow-visible rounded-lg border border-zinc-200">
       <table className="w-full text-left text-xs">
         <thead className="bg-zinc-50 text-[11px] uppercase tracking-wide text-zinc-500">
-          <tr><th className="p-3 font-medium">Khóa</th><th className="p-3 font-medium">Chế độ</th><th className="p-3 font-medium">Chi phí</th><th className="p-3 font-medium">Tốc độ</th><th className="p-3 font-medium">QR</th></tr>
+          <tr><th className="p-3 font-medium">Gói</th><th className="p-3 font-medium">Chữ ký QR</th><th className="p-3 font-medium">Xác minh</th><th className="p-3 font-medium">Hạn mức</th><th className="p-3 font-medium">Bảo vệ tích hợp</th></tr>
         </thead>
         <tbody className="divide-y divide-zinc-200">
-          <tr className="bg-emerald-50/40">
-            <td className="p-3"><div className="flex items-center gap-2 font-semibold text-zinc-900"><span className="flex h-6 w-6 items-center justify-center rounded-full bg-emerald-100 text-emerald-700"><LockKeyhole size={13} /></span> HMAC <InfoTooltip label={hmacTooltip} /></div><span className="ml-8 text-[11px] text-zinc-500">qrJwt</span></td>
-            <td className="p-3"><span className="rounded-full bg-zinc-100 px-2 py-0.5 text-[11px]">Online</span></td><td className="p-3"><span className="font-semibold text-emerald-700">Đã bao gồm</span></td><td className="p-3 font-mono">0.05ms</td><td className="p-3">QR nhỏ</td>
+          <tr className={activePlan === "starter" ? "bg-emerald-50/40" : ""}>
+            <td className="p-3 font-semibold text-zinc-900">Starter</td><td className="p-3">Ed25519</td><td className="p-3">Online</td><td className="p-3">5.000 QR · 60 req/phút</td><td className="p-3">—</td>
           </tr>
-          <tr className={`${activePlan === "business" ? "bg-violet-50" : "bg-zinc-50/50 opacity-80"}`}>
-            <td className="p-3"><div className="flex items-center gap-2 font-semibold text-zinc-900"><span className="flex h-6 w-6 items-center justify-center rounded-full bg-violet-100 text-violet-700"><KeyRound size={13} /></span> RSA Offline <InfoTooltip label={rsaTooltip} /></div><span className="ml-8 text-[11px] text-zinc-500">qrOfflineJwt</span></td>
-            <td className="p-3"><span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-medium text-amber-800">Offline</span></td>
-            <td className="p-3"><span className="rounded-full bg-amber-100 px-2 py-1 text-[11px] font-bold text-amber-800">+300k/tháng</span></td>
-            <td className="p-3 font-mono">3-5ms</td><td className="p-3">QR to hơn</td>
+          <tr className={activePlan === "business" ? "bg-violet-50" : ""}>
+            <td className="p-3 font-semibold text-zinc-900">Business</td><td className="p-3">Ed25519</td><td className="p-3">Online</td><td className="p-3">30.000 QR · 600 req/phút</td><td className="p-3">Webhook · ký HMAC request · IP whitelist</td>
           </tr>
         </tbody>
       </table>
@@ -335,8 +291,8 @@ function KeyspaceIntro({ activePlan }: { activePlan: keyof typeof plans }) {
           <Fingerprint size={19} />
         </div>
         <div>
-          <h2 className="font-semibold tracking-tight">API Keyspace + So sánh 2 khóa</h2>
-          <p className="mt-1 text-sm text-zinc-600">Hiểu chi phí và đánh đổi trước khi bật RSA offline.</p>
+          <h2 className="font-semibold tracking-tight">Chữ ký mã QR và khác biệt giữa 2 gói</h2>
+          <p className="mt-1 text-sm text-zinc-600">Cả hai gói dùng cùng chữ ký Ed25519; Business thêm lớp bảo vệ cho hệ thống tích hợp.</p>
         </div>
       </div>
       <div className="mt-5 grid gap-3 sm:grid-cols-2">
@@ -344,21 +300,21 @@ function KeyspaceIntro({ activePlan }: { activePlan: keyof typeof plans }) {
           tone="hmac"
           active={true}
           icon={<LockKeyhole size={16} />}
-          title="HMAC"
+          title="Ed25519"
           keyName="qrJwt"
-          badge="Đã bao gồm"
-          description="Đối xứng • HS256"
-          points={["Mặc định, luôn bật", "Online verification", "0.05ms / verify, QR ngắn", "Nhỏ gọn, in được trên vé giấy"]}
+          badge="Mọi gói"
+          description="Bất đối xứng • khóa riêng mỗi gói"
+          points={["Khóa bí mật mã hóa, không rời server", "Cổng quét chỉ giữ khóa công khai", "Xác minh nhanh, QR dưới 512 ký tự", "Mã cũ (HS256) vẫn dùng tới khi hết hạn"]}
         />
         <KeyspaceCard
           tone="rsa"
           active={activePlan === "business"}
           icon={<KeyRound size={16} />}
-          title="RSA Offline"
-          keyName="qrOfflineJwt"
-          badge="+300k/tháng"
-          description="Bất đối xứng • RS256"
-          points={["Pro, dành cho sự kiện", "Offline, không cần internet", "3-5ms / verify, QR to hơn", "Cần sync public-key định kỳ"]}
+          title="Business"
+          keyName="webhook · HMAC · IP"
+          badge="Business"
+          description="Bảo vệ hệ thống tích hợp"
+          points={["Webhook mỗi lượt tạo / quét / thu hồi", "Ký HMAC từng request gọi API", "Giới hạn IP được gọi API", "Quota 30.000 QR, 600 req/phút"]}
         />
       </div>
       <div className="mt-4">
@@ -384,7 +340,7 @@ function QuickStartCard() {
         {[
           ["01", "Lưu API key", "Raw key chỉ hiển thị một lần sau khi thanh toán."],
           ["02", "Tạo QR", "Gọi POST /api/v1/qr-codes từ backend của bạn."],
-          ["03", "Verify tại gate", "Online dùng HMAC; Business có thể offline bằng RSA."]
+          ["03", "Verify tại cổng", "Gửi mã tới POST /api/v1/tickets/verify; server kiểm tra chữ ký Ed25519 và số lượt dùng."]
         ].map(([number, title, description]) => (
           <div key={number} className="flex gap-3">
             <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-zinc-900 text-[10px] font-semibold text-white">{number}</span>
@@ -578,33 +534,3 @@ function KeyspaceCard({
   );
 }
 
-function OfflineGateIntro() {
-  return (
-    <section className="rounded-xl border border-zinc-800 bg-zinc-950 p-5 text-zinc-100 shadow-sm">
-      <div className="flex items-start justify-between gap-3">
-        <div className="flex items-start gap-3">
-          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-zinc-800 text-emerald-300">
-            <Radio size={18} />
-          </div>
-          <div>
-            <h2 className="font-semibold">Cấu hình Gate Offline</h2>
-            <p className="mt-1 text-sm text-zinc-400">Chỉ hiển thị khi chọn Business.</p>
-          </div>
-        </div>
-        <span className="rounded-full bg-amber-400 px-2.5 py-1 text-[11px] font-bold text-zinc-900">Business</span>
-      </div>
-      <div className="mt-4 grid gap-3">
-        <div className="rounded-lg border border-zinc-800 bg-zinc-900 p-3">
-          <div className="flex items-center gap-2 text-xs font-medium text-emerald-300"><ShieldCheck size={14} /> GET /api/v1/gates/public-key</div>
-          <p className="mt-2 text-xs leading-5 text-zinc-400">Gate nhận public key để verify qrOfflineJwt mà không bao giờ có private key.</p>
-          <code className="mt-2 block overflow-x-auto rounded bg-zinc-950 px-2 py-1.5 text-[11px] text-zinc-300">{"{ \"algorithm\": \"RS256\", \"keyId\": \"tenant-key-01\" }"}</code>
-        </div>
-        <div className="rounded-lg border border-zinc-800 bg-zinc-900 p-3">
-          <div className="flex items-center gap-2 text-xs font-medium text-amber-300"><RefreshCw size={14} /> GET /api/v1/gates/revoked-delta</div>
-          <p className="mt-2 text-xs leading-5 text-zinc-400">Đồng bộ ticket/QR đã revoke trước khi mở cổng.</p>
-          <code className="mt-2 block overflow-x-auto rounded bg-zinc-950 px-2 py-1.5 text-[11px] text-zinc-300">{"{ \"items\": [], \"nextCursor\": \"...\" }"}</code>
-        </div>
-      </div>
-    </section>
-  );
-}

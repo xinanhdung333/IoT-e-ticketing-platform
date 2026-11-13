@@ -1,0 +1,8 @@
+{
+  "api_url": "http://localhost:4000",
+  "gate_id": "gate-main",
+  "show_id": "replace-with-approved-show-id",
+  "device_token": "paste-the-one-time-token-returned-by-admin",
+  "db_path": "./apps/gate/data/gate-main.sqlite",
+  "max_offline_minutes": 30
+}

@@ -9,7 +9,7 @@ const shortcuts = [
   ["Show", "/dashboard/shows", Radio, "Quản lý các show đã mở, vé đã bán và link public."],
   ["Vé QR", "/dashboard/tickets", Ticket, "Xem các đơn vé, QR JWT và trạng thái quét."],
   ["API Keys", "/dashboard/api-keys", KeyRound, "Theo dõi prefix và quota API key đang dùng."]
-  ,["IoT Developer", "/dashboard/iot-developer", Code2, "Mô phỏng thiết bị quét và kiểm tra chế độ offline."]
+  ,["IoT Developer", "/dashboard/iot-developer", Code2, "Kết nối cổng ESP32 với Laptop Gateway trong mạng LAN."]
   ,["Payout", "/dashboard/settings/payout", Wallet, "Quản lý tài khoản ngân hàng hoặc ví nhận tiền."]
 ];
 

@@ -1,0 +1,28 @@
+Waiting for API + QR service...
+PASS  API and QR service are up
+Sandbox key for admin@smartqr.vn: sk_test_smoke_b2d555d127be4bf25beed7c34bd43202
+PASS  create zone gym (capacity 2, anti-passback)
+PASS  gate gym-in
+PASS  gate gym-out
+PASS  create dynamic Smart Pass  -> http://localhost:3000/the/8sDp-XtZC1pTmgFnSCskiUjJBgtWlruv
+PASS  public pass page data (rotating code + holder)  -> expires_in 9s
+PASS  live code opens gym-in, shows holder, occupancy 1  -> {"key":"gym","name":"Phòng gym","occupancy":1,"capacity":2}
+PASS  same live code again is refused  -> Already inside - scan out first (anti-passback)
+PASS  static code of a dynamic pass is refused  -> Dynamic pass: scan the live code on the pass page
+PASS  B enters (2/2)  -> {"key":"gym","name":"Phòng gym","occupancy":2,"capacity":2}
+PASS  B again without exiting -> anti-passback  -> Already inside - scan out first (anti-passback)
+PASS  C refused: zone full  -> Zone Phòng gym is full
+PASS  B exits (1/2)  -> {"key":"gym","name":"Phòng gym","occupancy":1,"capacity":2}
+PASS  C enters now
+PASS  impossible travel -> warning  -> {"score":60,"level":"warn","flags":[{"code":"impossible_travel","points":60,"detail":"1143504 m from hanoi in 1 s"}]}
+PASS  create hourly ticket (valid 1h from first entry)
+PASS  first entry starts the 1-hour clock  -> 60 min left
+PASS  extend monthly pass (+30 days, +100 uses, same pass_url)  -> 2027-01-08T08:16:21.402Z
+PASS  live dashboard data  -> {"inside":2,"entries":27,"exits":5,"denied":20,"risk_alerts":5,"entries_per_minute_5m":4.4}
+PASS  public widget (no names)  -> inside 2
+
+Pass page:   http://localhost:3000/the/8sDp-XtZC1pTmgFnSCskiUjJBgtWlruv
+Widget:      http://localhost:3000/widget/XBn-vPyTO3-1-sUhUzAwK5bW
+Ops page:    http://localhost:3000/dashboard/van-hanh  (paste the sandbox key above)
+
+ALL PASSED

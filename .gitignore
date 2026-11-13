@@ -14,4 +14,7 @@ zipfile/
 **/.env
 **/.env.*
 !**/.env.example
+apps/gate/gate-config.json
+apps/gate/data/
+apps/gate/demo-data/
 .DS_Store

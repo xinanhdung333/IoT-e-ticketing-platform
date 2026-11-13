@@ -1,0 +1,16 @@
+PASS  create pending order (Business, 3 months)  -> total 1497000
+PASS  edit name / website / webhook
+PASS  edit response has no secrets
+PASS  reject non-http webhook URL  -> callback_url must start with http:// or https://
+PASS  clear website with empty string
+PASS  another user cannot edit it
+PASS  new payment link for pending order  -> http://localhost:3000/thanh-toan-demo?order_id=cmwccn90h000t
+
+ALL PASSED
+PASS  declined result does not mark paid  -> code 1006
+PASS  tampered signature is rejected  -> invalid_momo_signature
+PASS  signed success marks paid and returns the API key once  -> {"paid":true,"keys":["id","userId","appName","website","callbackUrl","plan","duration","quota","scopes","total","status","payosPaymentId","activeUntil","pendingRenewalMonths","pendingRenewalAmount","hardwareGates","hardwareUnitPrice","shipping","apiKeyPrefix","signingEnabled","billingMode","createUnitPrice","verifyUnitPrice","commissionRateOverrideBp","createdAt","updatedAt","api_key_once"],"key":"sq_live_"}
+PASS  replay: no key again, no secrets in response
+PASS  order is ACTIVE in the database  -> ACTIVE
+
+ALL PASSED

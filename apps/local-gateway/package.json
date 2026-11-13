@@ -1,0 +1,15 @@
+{
+  "name": "@smartqr/local-gateway",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "init": "node --disable-warning=ExperimentalWarning gateway.mjs init",
+    "start": "node --disable-warning=ExperimentalWarning gateway.mjs start",
+    "sync": "node --disable-warning=ExperimentalWarning gateway.mjs sync",
+    "demo-seed": "node --disable-warning=ExperimentalWarning gateway.mjs demo-seed",
+    "test": "node --disable-warning=ExperimentalWarning --test test/gateway.test.mjs test/external-codes.test.mjs"
+  }
+}

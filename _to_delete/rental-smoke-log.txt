@@ -1,0 +1,9 @@
+PASS  create pending order (Business, 3 months)  -> total 1497000
+PASS  edit name / website / webhook
+PASS  edit response has no secrets
+PASS  reject non-http webhook URL  -> callback_url must start with http:// or https://
+PASS  clear website with empty string
+PASS  another user cannot edit it
+PASS  new payment link for pending order  -> http://localhost:3000/thanh-toan-demo?order_id=cmw97a63o0001
+
+ALL PASSED

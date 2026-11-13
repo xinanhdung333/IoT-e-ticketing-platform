@@ -1,4 +1,4 @@
-import { IsNotEmpty, IsOptional, IsString, MaxLength } from "class-validator";
+import { IsIn, IsNotEmpty, IsOptional, IsString, MaxLength } from "class-validator";
 
 export class ApiVerifyQrDto {
   @IsOptional()
@@ -15,4 +15,9 @@ export class ApiVerifyQrDto {
   @IsNotEmpty()
   @MaxLength(128)
   gate_id!: string;
+
+  /** API-rental access control: "in" (default) or "out" at a two-way gate. */
+  @IsOptional()
+  @IsIn(["in", "out"])
+  direction?: "in" | "out";
 }

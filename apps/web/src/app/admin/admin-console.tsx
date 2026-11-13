@@ -20,8 +20,9 @@ type AdminData = {
     user?: { id: string; email: string; fullName: string | null; phone: string | null; addressLine: string | null };
     product?: { id: string; name: string; slug: string; type: string; productType: string | null };
   }>;
-  shows: Array<{ id: string; slug: string; name: string; status: string; soldTickets: number; totalTickets: number; ticketPrice: number; installationStatus: string; scannerCount: number; installationNote?: string | null; apiKeys?: Array<{ prefix: string; status: string; revokeAt?: string | null }>; owner?: { email: string } }>;
-  tickets: Array<{ id: string; status: string; quantity: number; totalAmount: number; payoutAmount: number; show: { name: string }; tickets: Array<{ id: string; isUsed: boolean }> }>;
+  shows: Array<{ id: string; slug: string; name: string; status: string; soldTickets: number; totalTickets: number; ticketPrice: number; installationStatus: string; scannerCount: number; installationNote?: string | null; apiKeys?: Array<{ prefix: string; status: string; revokeAt?: string | null }>; gateDevices?: Array<{ gateId: string; status: string; maxOfflineMinutes: number; lastSyncAt: string | null; revokedAt: string | null }>; owner?: { email: string } }>;
+  tickets: Array<{ id: string; status: string; quantity: number; totalAmount: number; payoutAmount: number; show: { id: string; name: string }; tickets: Array<{ id: string; jti: string; isUsed: boolean }> }>;
+  scanAnomalies: { since: string; failed_attempts: number; repeated_tids: Array<{ tid: string; count: number }>; events: Array<{ tid: string | null; showId: string | null; gateId: string; scannedAt: string; result: string; reason: string | null }> } | null;
   apiKeys: Array<{ id: string; prefix: string; quota: number; userId: string; rentalId: string | null; scopes: string[]; rateLimit: number; createdAt: string; user?: { email: string }; rental?: { appName: string; plan: string } | null }>;
   staticPages: StaticPage[];
   activityLogs: Array<{
@@ -39,7 +40,7 @@ type AdminData = {
 };
 type ActivityPage = { items: AdminData["activityLogs"]; total?: number; page?: number; pageSize?: number; totalPages?: number };
 
-const emptyData: AdminData = { users: [], products: [], orders: [], shows: [], tickets: [], apiKeys: [], staticPages: [], activityLogs: [] };
+const emptyData: AdminData = { users: [], products: [], orders: [], shows: [], tickets: [], scanAnomalies: null, apiKeys: [], staticPages: [], activityLogs: [] };
 const ADMIN_CACHE_TTL_MS = 30_000;
 const adminDataCache = new Map<string, { expiresAt: number; data: Partial<AdminData> }>();
 export function invalidateAdminDataCache() { adminDataCache.clear(); }
@@ -50,6 +51,7 @@ const tabs = [
   ["orders", "Đơn hàng", Database, "Thuê hộp và mua linh kiện"],
   ["shows", "Show", Radio, "White-label events"],
   ["tickets", "Vé", Ticket, "Đơn vé và lượt quét"],
+  ["scanAnomalies", "An ninh quét", ShieldCheck, "Quét sai, lặp và cổng lệch sự kiện"],
   ["apiKeys", "API Keys", KeyRound, "Cấp key cho cổng quét"],
   ["users", "Users", Users, "Tài khoản hệ thống"]
 ] as const;
@@ -62,6 +64,7 @@ const sectionTitles: Record<AdminSection, string> = {
   orders: "Đơn hàng",
   shows: "Show",
   tickets: "Vé",
+  scanAnomalies: "Theo dõi bất thường quét vé",
   apiKeys: "API keys",
   users: "Người dùng"
 };
@@ -81,6 +84,7 @@ export function AdminConsole({ initialTab = "overview" }: { initialTab?: AdminSe
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState("");
   const [onceKey, setOnceKey] = useState("");
+  const [onceKeyContext, setOnceKeyContext] = useState<{ showId: string; kind: "scan-key" | "device-token" } | null>(null);
   const [copied, setCopied] = useState(false);
   const [now, setNow] = useState(() => Date.now());
 
@@ -122,9 +126,24 @@ export function AdminConsole({ initialTab = "overview" }: { initialTab?: AdminSe
     });
     if (res.status === 204) return undefined as T;
     if (res.status === 401) {
-      throw new Error("ADMIN_SESSION_EXPIRED");
+      // Session (6h JWT) expired: go back to login for every admin action, not only the initial load.
+      // Returning a never-settling promise avoids an unhandled error overlay while the page navigates away.
+      window.localStorage.removeItem("smartqr_token");
+      window.location.href = "/dang-nhap?next=/admin";
+      return new Promise<T>(() => undefined);
     }
-    if (!res.ok) throw new Error(await res.text());
+    if (!res.ok) {
+      const text = await res.text();
+      let message = text;
+      try {
+        const body = JSON.parse(text) as { message?: string; error?: string };
+        message = body.message ?? body.error ?? text;
+      } catch { /* Keep the response text when it is not JSON. */ }
+      if (message === "Ticket signing is not configured") {
+        message = "Máy chủ chưa nạp khóa ký vé. Hãy khởi động lại API sau khi cấu hình TICKET_MASTER_KEY trong .env.";
+      }
+      throw new Error(message);
+    }
     return res.json();
   }
 
@@ -155,6 +174,7 @@ export function AdminConsole({ initialTab = "overview" }: { initialTab?: AdminSe
         case "orders": patch = { orders: await request<AdminData["orders"]>("/admin/orders", undefined, authToken) }; break;
         case "shows": patch = { shows: await request<AdminData["shows"]>("/admin/shows", undefined, authToken) }; break;
         case "tickets": patch = { tickets: await request<AdminData["tickets"]>("/admin/tickets", undefined, authToken) }; break;
+        case "scanAnomalies": patch = { scanAnomalies: await request<NonNullable<AdminData["scanAnomalies"]>>("/admin/security/scan-anomalies", undefined, authToken) }; break;
         case "apiKeys": {
           const [apiKeys, users] = await Promise.all([
             request<AdminData["apiKeys"]>("/admin/api-keys", undefined, authToken),
@@ -220,9 +240,14 @@ export function AdminConsole({ initialTab = "overview" }: { initialTab?: AdminSe
   }
 
   async function updateShowStatus(id: string, status: string) {
-    await request(`/admin/shows/${id}/status`, { method: "PATCH", body: JSON.stringify({ status }) });
-    setMessage("Đã cập nhật trạng thái show");
-    await load(token, true);
+    setMessage("");
+    try {
+      await request(`/admin/shows/${id}/status`, { method: "PATCH", body: JSON.stringify({ status }) });
+      setMessage("Đã cập nhật trạng thái show");
+      await load(token, true);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Không thể cập nhật trạng thái show.");
+    }
   }
 
   async function updateOrderStatus(id: string, status: string) {
@@ -254,6 +279,7 @@ export function AdminConsole({ initialTab = "overview" }: { initialTab?: AdminSe
     try {
       const created = await request<{ api_key_once: string }>('/admin/shows/' + showId + '/scan-key', { method: "POST", body: "{}" });
       setOnceKey(created.api_key_once);
+      setOnceKeyContext({ showId, kind: "scan-key" });
       setMessage("Đã cấp key máy quét. Raw key chỉ hiển thị một lần.");
       await load(token, true);
     } catch (error) {
@@ -266,11 +292,57 @@ export function AdminConsole({ initialTab = "overview" }: { initialTab?: AdminSe
     try {
       const created = await request<{ api_key_once: string; old_revoke_at?: string }>(`/admin/shows/${showId}/scan-key/rotate`, { method: "POST", body: JSON.stringify({ grace_minutes: 60 }) });
       setOnceKey(created.api_key_once);
+      setOnceKeyContext({ showId, kind: "scan-key" });
       setMessage(`Đã cấp key mới. Key cũ còn hiệu lực ${created.old_revoke_at ? formatRemaining(created.old_revoke_at, now) : "trong thời gian chuyển đổi"}. Raw key chỉ hiển thị một lần.`);
       await load(token, true);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Không thể cấp key mới.");
     }
+  }
+
+  async function assignGate(showId: string, formData: FormData) {
+    setMessage("");
+    try {
+      const result = await request<{ device_token: string }>(`/admin/shows/${showId}/gates`, { method: "POST", body: JSON.stringify({ gate_id: String(formData.get("gateId")), max_offline_minutes: Number(formData.get("maxOfflineMinutes")) }) });
+      setOnceKey(result.device_token);
+      setOnceKeyContext({ showId, kind: "device-token" });
+      setMessage("Đã gán cổng. Token thiết bị chỉ hiển thị một lần.");
+      await load(token, true);
+    } catch (error) { setMessage(error instanceof Error ? error.message : "Không thể gán cổng."); }
+  }
+
+  async function revokeGate(showId: string, gateId: string) {
+    if (!window.confirm(`Thu hồi thiết bị ${gateId}? Thiết bị cần đồng bộ để nhận thay đổi.`)) return;
+    await request(`/admin/shows/${showId}/gates/${encodeURIComponent(gateId)}/revoke`, { method: "POST", body: "{}" });
+    setMessage(`Đã thu hồi ${gateId}.`);
+    await load(token, true);
+  }
+
+  async function rotateShowSigningKey(showId: string, compromised = false) {
+    setMessage("");
+    try {
+      await request(`/admin/shows/${showId}/signing-key/${compromised ? "compromise" : "rotate"}`, { method: "POST", body: "{}" });
+      if (compromised) {
+        const reissued = await request<{ tickets_reissued: number }>(`/admin/shows/${showId}/tickets/reissue`, { method: "POST", body: "{}" });
+        setMessage(`Khóa cũ bị thu hồi; đã phát hành lại ${reissued.tickets_reissued} vé chưa sử dụng.`);
+      } else setMessage("Đã xoay khóa show. Khóa công khai cũ tiếp tục xác minh vé còn hạn.");
+      await load(token, true);
+    } catch (error) { setMessage(error instanceof Error ? error.message : "Không thể xoay khóa show."); }
+  }
+
+  async function finalizeShowKeys(showId: string) {
+    if (!window.confirm("Hủy private key đã mã hóa? Chỉ tiếp tục khi show kết thúc, vé đã hết hạn và mọi cổng đã đồng bộ.")) return;
+    try {
+      const result = await request<{ archived_keys: number }>(`/admin/shows/${showId}/signing-key/finalize`, { method: "POST", body: "{}" });
+      setMessage(`Đã lưu trữ ${result.archived_keys} khóa công khai và xóa private key.`);
+    } catch (error) { setMessage(error instanceof Error ? error.message : "Chưa thể kết thúc vòng đời khóa."); }
+  }
+
+  async function revokeTicket(showId: string, ticketId: string) {
+    if (!window.confirm("Thu hồi vé này? Cổng sẽ từ chối sau khi đồng bộ danh sách thu hồi.")) return;
+    await request(`/admin/shows/${showId}/tickets/${ticketId}/revoke`, { method: "POST", body: "{}" });
+    setMessage("Đã thu hồi vé.");
+    await load(token, true);
   }
 
   async function copyOnceKey() {
@@ -290,6 +362,7 @@ export function AdminConsole({ initialTab = "overview" }: { initialTab?: AdminSe
       body: JSON.stringify({ user_id: String(formData.get("userId")), rental_id: String(formData.get("rentalId")) })
     });
     setOnceKey(created.api_key_once);
+    setOnceKeyContext(null);
     await load(token, true);
   }
 
@@ -340,22 +413,6 @@ export function AdminConsole({ initialTab = "overview" }: { initialTab?: AdminSe
           )}
 
           {message && <p className="rounded-lg bg-zinc-50 p-3 text-sm text-zinc-700">{message}</p>}
-          {onceKey && (
-            <section className="rounded-lg border border-amber-300 bg-amber-50 p-4">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <p className="font-semibold text-amber-950">Raw API key mới</p>
-                  <p className="mt-1 text-xs text-amber-800">Hãy copy và lưu ngay. Key đầy đủ chỉ hiển thị một lần.</p>
-                </div>
-                <button type="button" className="btn btn-primary text-sm" onClick={() => void copyOnceKey()}>
-                  <Copy size={16} />
-                  {copied ? "Đã copy" : "Copy key"}
-                </button>
-              </div>
-              <code className="mt-3 block select-all break-all rounded-lg border border-amber-200 bg-white p-3 text-sm text-zinc-900">{onceKey}</code>
-            </section>
-          )}
-
           {tab === "overview" && <div className="panel p-6"><h2 className="text-lg font-semibold">Chào mừng đến khu vực quản trị</h2><p className="mt-2 text-sm text-zinc-600">Chọn chức năng từ menu để quản lý từng phần riêng biệt.</p></div>}
           {tab === "activityLogs" && (
             <SimpleTable
@@ -379,23 +436,31 @@ export function AdminConsole({ initialTab = "overview" }: { initialTab?: AdminSe
                 <article key={show.id} className="panel grid gap-4 p-4">
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div><b>{show.name}</b><p className="mt-1 text-sm text-zinc-600">{show.owner?.email} · {show.soldTickets}/{show.totalTickets} vé · {money(show.ticketPrice)}</p></div>
-                    <select className="field w-36" value={show.status} onChange={(event) => updateShowStatus(show.id, event.target.value)}>
-                      <option value="DRAFT">DRAFT</option>
-                      <option value="ACTIVE">ACTIVE</option>
-                      <option value="ENDED">ENDED</option>
-                    </select>
+                    <label className="grid w-full gap-1 text-xs font-semibold text-zinc-600 sm:w-44">Trạng thái show
+                      <select className="field" value={show.status} onChange={(event) => updateShowStatus(show.id, event.target.value)}>
+                        <option value="DRAFT">DRAFT · chờ duyệt</option>
+                        <option value="ACTIVE">ACTIVE · đang hoạt động</option>
+                        <option value="ENDED">ENDED · đã kết thúc</option>
+                      </select>
+                    </label>
                   </div>
-                  <form action={(formData) => updateShowInstallation(show.id, formData)} className="grid gap-3 md:grid-cols-[180px_120px_1fr_auto]">
-                    <select name="installationStatus" className="field" defaultValue={show.installationStatus}>
-                      <option value="PENDING">Chưa xếp lịch</option>
-                      <option value="SCHEDULED">Đã xếp lịch</option>
-                      <option value="INSTALLING">Đang lắp đặt</option>
-                      <option value="READY">Đã sẵn sàng</option>
-                      <option value="BLOCKED">Bị chặn</option>
-                    </select>
-                    <input name="scannerCount" className="field" type="number" min="0" defaultValue={show.scannerCount} placeholder="Số máy" />
-                    <input name="installationNote" className="field" defaultValue={show.installationNote ?? ""} placeholder="Ghi chú lắp đặt" />
-                    <button className="btn btn-secondary text-sm">Lưu lắp đặt</button>
+                  <form action={(formData) => updateShowInstallation(show.id, formData)} className="grid gap-3 sm:grid-cols-2 xl:grid-cols-[180px_160px_minmax(220px,1fr)_auto]">
+                    <label className="grid gap-1 text-xs font-semibold text-zinc-600">Trạng thái lắp đặt
+                      <select name="installationStatus" className="field" defaultValue={show.installationStatus}>
+                        <option value="PENDING">Chưa xếp lịch</option>
+                        <option value="SCHEDULED">Đã xếp lịch</option>
+                        <option value="INSTALLING">Đang lắp đặt</option>
+                        <option value="READY">Đã sẵn sàng</option>
+                        <option value="BLOCKED">Bị chặn</option>
+                      </select>
+                    </label>
+                    <label className="grid gap-1 text-xs font-semibold text-zinc-600">Số máy quét dự kiến
+                      <input name="scannerCount" className="field" type="number" min="0" defaultValue={show.scannerCount} />
+                    </label>
+                    <label className="grid gap-1 text-xs font-semibold text-zinc-600 sm:col-span-2 xl:col-span-1">Ghi chú lắp đặt
+                      <input name="installationNote" className="field" defaultValue={show.installationNote ?? ""} placeholder="Ví dụ: cổng A, tầng trệt" />
+                    </label>
+                    <button className="btn btn-secondary self-end text-sm">Lưu lắp đặt</button>
                   </form>
                   <div className="flex flex-wrap items-center gap-3 text-xs text-zinc-600">
                     <span>Key máy quét: {show.apiKeys?.find((key) => key.status === "active")?.prefix ?? "chưa cấp"}</span>
@@ -410,11 +475,55 @@ export function AdminConsole({ initialTab = "overview" }: { initialTab?: AdminSe
                       <button className="btn btn-primary text-xs" onClick={() => void createShowScanKey(show.id)}>Cấp key cho máy quét</button>
                     )}
                   </div>
+                  {onceKey && onceKeyContext?.showId === show.id && onceKeyContext.kind === "scan-key" && (
+                    <section className="grid gap-2 rounded-lg border border-amber-300 bg-amber-50 p-3" aria-live="polite">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div><b className="text-sm text-amber-950">API key máy quét vừa cấp</b><p className="mt-1 text-xs text-amber-800">Lưu lại ngay, key chỉ hiển thị một lần.</p></div>
+                        <button type="button" className="btn btn-primary text-xs" onClick={() => void copyOnceKey()}><Copy size={14} />{copied ? "Đã copy" : "Copy key"}</button>
+                      </div>
+                      <code className="block select-all break-all rounded-md border border-amber-200 bg-white p-2 text-xs text-zinc-900">{onceKey}</code>
+                    </section>
+                  )}
+                  <div className="grid gap-3 rounded-lg border border-zinc-200 bg-zinc-50 p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2"><b className="text-sm">Cổng được gán</b><span className="text-xs text-zinc-500">Token thiết bị gắn với show và gate ID</span></div>
+                    {(show.gateDevices ?? []).map((gate) => (
+                      <div key={gate.gateId} className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-zinc-200 bg-white p-3 text-sm">
+                        <span><b>{gate.gateId}</b> · {gate.status} · offline tối đa {gate.maxOfflineMinutes} phút · sync: {gate.lastSyncAt ? new Date(gate.lastSyncAt).toLocaleString("vi-VN") : "chưa kết nối"}</span>
+                        {gate.status === "ACTIVE" && <button type="button" className="btn btn-secondary text-xs" onClick={() => void revokeGate(show.id, gate.gateId)}>Thu hồi cổng</button>}
+                      </div>
+                    ))}
+                    <form action={(formData) => assignGate(show.id, formData)} className="grid gap-3 sm:grid-cols-2 xl:grid-cols-[minmax(180px,1fr)_220px_auto]">
+                      <label className="grid gap-1 text-xs font-semibold text-zinc-700">Gate ID · mã cổng
+                        <input name="gateId" className="field" placeholder="Ví dụ: gate-east" minLength={2} maxLength={64} pattern="[A-Za-z0-9_-]+" required />
+                        <span className="font-normal leading-4 text-zinc-500">Đặt trùng với Gate ID sẽ nhập trên máy quét.</span>
+                      </label>
+                      <label className="grid gap-1 text-xs font-semibold text-zinc-700">Thời gian offline tối đa
+                        <span className="relative"><input name="maxOfflineMinutes" className="field pr-16" type="number" min={1} max={1440} defaultValue={30} required /><span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 font-normal text-zinc-500">phút</span></span>
+                        <span className="font-normal leading-4 text-zinc-500">Tính từ lần cuối cổng đồng bộ với máy chủ.</span>
+                      </label>
+                      <button className="btn btn-primary self-end text-xs" disabled={show.status !== "ACTIVE"}>Gán cổng & cấp token</button>
+                    </form>
+                    {onceKey && onceKeyContext?.showId === show.id && onceKeyContext.kind === "device-token" && (
+                      <section className="grid gap-2 rounded-lg border border-amber-300 bg-amber-50 p-3" aria-live="polite">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div><b className="text-sm text-amber-950">Device token của cổng vừa gán</b><p className="mt-1 text-xs text-amber-800">Lưu lại ngay, token chỉ hiển thị một lần.</p></div>
+                          <button type="button" className="btn btn-primary text-xs" onClick={() => void copyOnceKey()}><Copy size={14} />{copied ? "Đã copy" : "Copy token"}</button>
+                        </div>
+                        <code className="block select-all break-all rounded-md border border-amber-200 bg-white p-2 text-xs text-zinc-900">{onceKey}</code>
+                      </section>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <button type="button" className="btn btn-secondary text-xs" disabled={show.status !== "ACTIVE"} onClick={() => void rotateShowSigningKey(show.id)}>Xoay khóa show</button>
+                    <button type="button" className="btn btn-secondary text-xs" disabled={show.status !== "ACTIVE"} onClick={() => void rotateShowSigningKey(show.id, true)}>Khóa nghi lộ · thu hồi và phát hành lại</button>
+                    <button type="button" className="btn btn-secondary text-xs" disabled={show.status !== "ENDED"} onClick={() => void finalizeShowKeys(show.id)}>Hoàn tất vòng đời khóa</button>
+                  </div>
                 </article>
               ))}
             </section>
           )}
-          {tab === "tickets" && <SimpleTable rows={data.tickets.map((order) => [order.id, order.show.name, order.status, `${order.quantity} vé`, money(order.totalAmount), `${order.tickets.filter((ticket) => ticket.isUsed).length} đã quét`])} />}
+          {tab === "tickets" && <section className="grid gap-3">{data.tickets.map((order) => <article key={order.id} className="panel grid gap-3 p-4"><div className="flex flex-wrap justify-between gap-2"><b>{order.show.name}</b><span>{order.status} · {order.quantity} vé · {money(order.totalAmount)} · {order.tickets.filter((ticket) => ticket.isUsed).length} đã quét</span></div><div className="grid gap-2">{order.tickets.map((ticket) => <div key={ticket.id} className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-zinc-200 p-3 text-xs"><code>{ticket.jti}</code><span>{ticket.isUsed ? "Đã quét" : "Chưa quét"}</span><button type="button" className="btn btn-secondary text-xs" onClick={() => void revokeTicket(order.show.id, ticket.id)}>Thu hồi vé</button></div>)}</div></article>)}</section>}
+          {tab === "scanAnomalies" && <section className="grid gap-4"><div className="panel p-5"><p className="text-sm text-zinc-500">24 giờ qua · {data.scanAnomalies?.failed_attempts ?? 0} lần bị từ chối hoặc xung đột</p><h2 className="mt-2 font-semibold">TID xuất hiện nhiều lần</h2><SimpleTable rows={(data.scanAnomalies?.repeated_tids ?? []).map((item) => [item.tid, `${item.count} bản ghi`])} /></div><div className="panel p-5"><h2 className="font-semibold">Lượt quét cần xem</h2><SimpleTable rows={(data.scanAnomalies?.events ?? []).map((event) => [new Date(event.scannedAt).toLocaleString("vi-VN"), event.showId ?? "", event.gateId, event.tid ?? "QR không đọc được", event.result, event.reason ?? ""])}/></div></section>}
           {tab === "apiKeys" && (
             <section className="grid gap-4 lg:grid-cols-[320px_1fr]">
               <form action={createApiKey} className="panel grid h-fit gap-4 p-5">

@@ -124,6 +124,7 @@ model Show {
   reservedTickets Int         @default(0) @map("reserved_tickets")
   payoutAccount Json          @map("payout_account")
   status        ShowStatus    @default(ACTIVE)
+  approvedAt    DateTime?     @map("approved_at")
   installationStatus String   @default("PENDING") @map("installation_status")
   scannerCount  Int           @default(0) @map("scanner_count")
   installationNote String?    @map("installation_note")
@@ -132,10 +133,33 @@ model Show {
   revokedResources RevokedResource[]
   ticketOrders  TicketOrder[]
   tickets       Ticket[]
+  signingKeys   ShowSigningKey[]
+  scanLogs      TicketScanLog[]
+  gateDevices   GateDevice[]
+  gateScans     GateScanEvent[]
+  gateAudits    GateScanAudit[]
   createdAt     DateTime      @default(now()) @map("created_at")
   updatedAt     DateTime      @updatedAt @map("updated_at")
 
   @@map("shows")
+}
+
+model ShowSigningKey {
+  id             String   @id @default(cuid())
+  showId         String   @map("show_id")
+  kid            String   @unique
+  version        Int
+  publicKey      String   @map("public_key") @db.Text
+  privateKeyEnc  String   @map("private_key_enc") @db.Text
+  nonce          String   @db.VarChar(24)
+  status         String   @default("ACTIVE")
+  createdAt      DateTime @default(now()) @map("created_at")
+  retiredAt      DateTime? @map("retired_at")
+  show           Show     @relation(fields: [showId], references: [id], onDelete: Cascade)
+
+  @@unique([showId, version])
+  @@index([showId, status])
+  @@map("show_signing_keys")
 }
 
 model TicketOrder {
@@ -167,6 +191,11 @@ model Ticket {
   rentalOrderId String?      @map("rental_order_id")
   ticketOrderId String?      @map("ticket_order_id")
   jti           String       @unique
+  kid           String?
+  tier          String       @default("general")
+  nbf           DateTime?    @map("nbf")
+  expiresAt     DateTime?    @map("expires_at")
+  status        String       @default("issued")
   qrJwt         String       @map("qr_jwt") @db.Text
   qrOfflineJwt  String?      @map("qr_offline_jwt") @db.Text
   isUsed        Boolean      @default(false) @map("is_used")
@@ -179,6 +208,77 @@ model Ticket {
   updatedAt     DateTime     @updatedAt @map("updated_at")
 
   @@map("tickets")
+}
+
+model TicketScanLog {
+  id        String   @id @default(cuid())
+  tid       String
+  showId    String?  @map("show_id")
+  gateId    String   @map("gate_id")
+  scannedAt DateTime @default(now()) @map("scanned_at")
+  result    String
+  reason    String?
+  show      Show?    @relation(fields: [showId], references: [id], onDelete: SetNull)
+
+  @@index([tid, scannedAt])
+  @@index([showId, scannedAt])
+  @@map("ticket_scan_logs")
+}
+
+model GateDevice {
+  id                String    @id @default(cuid())
+  showId            String    @map("show_id")
+  gateId            String    @map("gate_id")
+  tokenHash         String    @unique @map("token_hash")
+  status            String    @default("ACTIVE")
+  maxOfflineMinutes Int       @default(30) @map("max_offline_minutes")
+  lastSyncAt        DateTime? @map("last_sync_at")
+  lastUsageSyncAt   DateTime? @map("last_usage_sync_at")
+  revokedAt         DateTime? @map("revoked_at")
+  createdAt         DateTime  @default(now()) @map("created_at")
+  show              Show      @relation(fields: [showId], references: [id], onDelete: Cascade)
+  scans             GateScanEvent[]
+  audits            GateScanAudit[]
+
+  @@unique([showId, gateId])
+  @@index([showId, status])
+  @@map("gate_devices")
+}
+
+model GateScanEvent {
+  id        String     @id @default(cuid())
+  showId    String     @map("show_id")
+  gateId    String     @map("gate_id")
+  tid       String
+  usedAt    DateTime   @map("used_at")
+  receivedAt DateTime  @default(now()) @map("received_at")
+  result    String     @default("ACCEPTED")
+  show      Show       @relation(fields: [showId], references: [id], onDelete: Cascade)
+  gate      GateDevice @relation(fields: [showId, gateId], references: [showId, gateId], onDelete: Cascade)
+
+  @@unique([showId, gateId, tid])
+  @@index([showId, tid])
+  @@index([gateId, receivedAt])
+  @@map("gate_scan_events")
+}
+
+model GateScanAudit {
+  id         String     @id @default(cuid())
+  showId     String     @map("show_id")
+  gateId     String     @map("gate_id")
+  eventId    String     @map("event_id")
+  tid        String?
+  scannedAt  DateTime   @map("scanned_at")
+  receivedAt DateTime   @default(now()) @map("received_at")
+  result     String
+  reason     String?
+  show       Show       @relation(fields: [showId], references: [id], onDelete: Cascade)
+  gate       GateDevice @relation(fields: [showId, gateId], references: [showId, gateId], onDelete: Cascade)
+
+  @@unique([showId, gateId, eventId])
+  @@index([showId, scannedAt])
+  @@index([showId, tid])
+  @@map("gate_scan_audits")
 }
 
 model ApiKey {
@@ -219,6 +319,16 @@ model ApiRentalOrder {
   total          Int
   status         RentalStatus @default(PENDING)
   payosPaymentId String?      @map("payos_payment_id")
+  // Subscription period: set when paid (paid_at + duration months), extended by renewals. Keys stop after it.
+  activeUntil    DateTime?    @map("active_until")
+  // A renewal waiting for payment: months and amount of the pending renewal (cleared when paid).
+  pendingRenewalMonths Int?   @map("pending_renewal_months")
+  pendingRenewalAmount Int?   @map("pending_renewal_amount")
+  // Gate Kit add-on (hardware gates shipped with a Business plan).
+  hardwareGates  Int          @default(0) @map("hardware_gates")
+  hardwareUnitPrice Int       @default(0) @map("hardware_unit_price")
+  /// { name, phone, address, note? }
+  shipping       Json?
   apiKeyPrefix   String?      @map("api_key_prefix")
   keys           ApiKey[]
   signingEnabled Boolean      @default(false) @map("signing_enabled")
@@ -258,6 +368,20 @@ model ExternalQrCode {
   expiresAt    DateTime            @map("expires_at")
   isUsed       Boolean             @default(false) @map("is_used")
   usedAt       DateTime?           @map("used_at")
+  // Smart Pass: who holds the code (shown to the guard) and the hosted pass page.
+  holderName     String?           @map("holder_name")
+  holderPhotoUrl String?           @map("holder_photo_url") @db.Text
+  passToken      String?           @unique @map("pass_token")
+  // Dynamic passes only accept the rotating code from the pass page; each 30s step can be used once.
+  isDynamic      Boolean           @default(false) @map("is_dynamic")
+  dynamicLastStep Int?             @map("dynamic_last_step")
+  // Access rules: zone keys this code may enter (empty = all) and its own time windows.
+  zoneKeys       Json              @default("[]") @map("zone_keys")
+  // Validity counted from the first accepted entry (e.g. "2 hours from arrival"); expires_at stays the outer bound.
+  validForSeconds Int?             @map("valid_for_seconds")
+  firstUsedAt    DateTime?         @map("first_used_at")
+  schedule       Json?
+  presences      AccessPresence[]
   user         User                @relation(fields: [userId], references: [id])
   apiKey       ApiKey              @relation(fields: [apiKeyId], references: [id])
   scanLogs     ExternalQrScanLog[]
@@ -783,4 +907,102 @@ enum PaymentTransactionStatus {
   PAYOUT_COMPLETED
   FAILED
   DISPUTED
+}
+
+// ---------- Premium access control (API rental) ----------
+// tenant_id = rental id (or user id for pre-rental keys); is_test separates sandbox data.
+
+model AccessZone {
+  id              String   @id @default(cuid())
+  tenantId        String   @map("tenant_id")
+  isTest          Boolean  @default(false) @map("is_test")
+  key             String
+  name            String
+  capacity        Int?
+  occupancy       Int      @default(0)
+  nearFullPercent Int      @default(90) @map("near_full_percent")
+  antiPassback    Boolean  @default(false) @map("anti_passback")
+  /// { tz, windows: [{ days: [1..7], from: "06:00", to: "22:00" }] }
+  schedule        Json?
+  gates           AccessGate[]
+  presences       AccessPresence[]
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  @@unique([tenantId, isTest, key])
+  @@map("access_zones")
+}
+
+model AccessGate {
+  id        String      @id @default(cuid())
+  tenantId  String      @map("tenant_id")
+  isTest    Boolean     @default(false) @map("is_test")
+  gateId    String      @map("gate_id")
+  name      String?
+  zoneId    String?     @map("zone_id")
+  zone      AccessZone? @relation(fields: [zoneId], references: [id], onDelete: SetNull)
+  /// in | out | both (both: the scan request says which way)
+  direction String      @default("both")
+  lat       Float?
+  lng       Float?
+  createdAt DateTime    @default(now()) @map("created_at")
+  updatedAt DateTime    @updatedAt @map("updated_at")
+
+  @@unique([tenantId, isTest, gateId])
+  @@map("access_gates")
+}
+
+model AccessPresence {
+  id        String         @id @default(cuid())
+  qrId      String         @map("qr_id")
+  zoneId    String         @map("zone_id")
+  qr        ExternalQrCode @relation(fields: [qrId], references: [id], onDelete: Cascade)
+  zone      AccessZone     @relation(fields: [zoneId], references: [id], onDelete: Cascade)
+  gateId    String         @map("gate_id")
+  enteredAt DateTime       @default(now()) @map("entered_at")
+
+  @@unique([qrId, zoneId])
+  @@index([zoneId])
+  @@map("access_presences")
+}
+
+model AccessEvent {
+  id        String   @id @default(cuid())
+  tenantId  String   @map("tenant_id")
+  isTest    Boolean  @default(false) @map("is_test")
+  qrId      String?  @map("qr_id")
+  zoneId    String?  @map("zone_id")
+  gateId    String   @map("gate_id")
+  direction String   @default("in")
+  /// allow | deny
+  decision  String
+  reason    String?
+  riskScore Int      @default(0) @map("risk_score")
+  riskFlags Json     @default("[]") @map("risk_flags")
+  holder    String?
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([tenantId, isTest, createdAt])
+  @@index([qrId, createdAt])
+  @@index([tenantId, gateId, createdAt])
+  @@map("access_events")
+}
+
+model AccessPolicy {
+  id            String   @id @default(cuid())
+  tenantId      String   @map("tenant_id")
+  isTest        Boolean  @default(false) @map("is_test")
+  riskBlockAt   Int      @default(80) @map("risk_block_at")
+  riskWarnAt    Int      @default(50) @map("risk_warn_at")
+  /// Normal operating hours; scans outside add risk (they are not denied by this alone).
+  normalHours   Json?    @map("normal_hours")
+  /// Max plausible speed between two gates with coordinates, metres per second.
+  maxTravelSpeed Float   @default(15) @map("max_travel_speed")
+  alerts        Json     @default("{}")
+  widgetToken   String?  @unique @map("widget_token")
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  @@unique([tenantId, isTest])
+  @@map("access_policies")
 }

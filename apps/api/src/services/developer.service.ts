@@ -48,7 +48,11 @@ export class DeveloperService {
       if (!dto.scopes.length) throw new BadRequestException({ error: "invalid_scopes", message: "API key must have at least one scope" });
       data.scopes = Array.from(new Set(dto.scopes.filter(scope => FULL_API_KEY_SCOPES.includes(scope as never))));
     }
-    if (dto.allowed_ips) data.allowedIps = Array.from(new Set(dto.allowed_ips.map(ip => ip.trim()).filter(Boolean)));
+    if (dto.allowed_ips) {
+      const ips = Array.from(new Set(dto.allowed_ips.map(ip => ip.trim()).filter(Boolean)));
+      if (ips.length) await this.requireBusiness(key.rentalId, "Giới hạn IP");
+      data.allowedIps = ips;
+    }
     if (dto.rate_limit) data.rateLimit = dto.rate_limit;
     const updated = await this.prisma.apiKey.update({ where: { id: key.id }, data });
     return { key: this.publicKey(updated) };
@@ -133,6 +137,7 @@ export class DeveloperService {
     const rental = await this.rentalForUser(session, rentalId);
     const data: Prisma.ApiRentalOrderUpdateInput = {};
     if (dto.signing_enabled !== undefined) {
+      if (dto.signing_enabled) await this.requireBusiness(rental.id, "Ký HMAC request");
       data.signingEnabled = dto.signing_enabled;
       if (dto.signing_enabled && !rental.signingSecret) data.signingSecret = sealSecret(generateSecret("sigsec_"));
     }
@@ -152,6 +157,7 @@ export class DeveloperService {
   async rotateSecret(session: Session, rentalId: string, kind: "signing" | "webhook", password?: string, req?: Request) {
     await this.requirePassword(session.sub, password);
     const rental = await this.rentalForUser(session, rentalId);
+    if (kind === "signing") await this.requireBusiness(rental.id, "Ký HMAC request");
     const secret = generateSecret(kind === "signing" ? "sigsec_" : "whsec_");
     const updated = await this.prisma.apiRentalOrder.update({
       where: { id: rental.id },
@@ -159,6 +165,15 @@ export class DeveloperService {
     });
     await this.activity.record({ session, action: "ROTATE_RENTAL_SECRET", targetType: "ApiRentalOrder", targetId: rental.id, metadata: { kind }, req });
     return { secret_once: secret, rental: this.publicRental(updated) };
+  }
+
+  /** Pricing: webhooks, HMAC request signing and IP allow-lists come with Business (and Gate Kit). */
+  private async requireBusiness(rentalId: string | null, feature: string) {
+    if (!rentalId) return;
+    const rental = await this.prisma.apiRentalOrder.findUnique({ where: { id: rentalId }, select: { plan: true } });
+    if (rental && rental.plan !== "business") {
+      throw new ForbiddenException({ error: "plan_upgrade_required", message: `${feature} chỉ có ở gói Business` });
+    }
   }
 
   async revealSecrets(session: Session, rentalId: string, password?: string, req?: Request) {

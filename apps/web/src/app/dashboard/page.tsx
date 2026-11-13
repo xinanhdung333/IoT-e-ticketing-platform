@@ -221,7 +221,6 @@ export default function DashboardPage() {
             <Action href="/dashboard/rentals" icon={Truck} title="Xu ly don thue" desc={`${metrics.pendingRentals} don dang cho`} />
             <Action href="/dashboard/api-keys" icon={KeyRound} title="Kiem tra API key" desc={`${metrics.suspendedKeys} key can chu y`} />
             <Action href="/dashboard/settings/payout" icon={Banknote} title="Cau hinh payout" desc={`${data.payouts.length} tai khoan/lenh`} />
-            <Action href="/dashboard/gate-offline" icon={ShieldCheck} title="Dong bo cong offline" desc={`${metrics.offlineTickets} ve co JWT offline`} />
           </div>
         </section>
       </div>
@@ -257,7 +256,6 @@ export default function DashboardPage() {
           </div>
           <div className="mt-5 grid gap-3">
             <Health ok={metrics.activeKeys > 0} text="API key dang hoat dong va duoc hash truoc khi luu." />
-            <Health ok={metrics.offlineTickets > 0} text="Ve offline JWT san sang cho cong mat mang." />
             <Health ok={metrics.invalidScans === 0} text={`${metrics.invalidScans} scan bi tu choi trong du lieu hien tai.`} />
             <Health ok={metrics.suspendedKeys === 0} text={`${metrics.suspendedKeys} API key bi suspend/revoke.`} />
           </div>
@@ -308,7 +306,6 @@ function getMetrics(data: DashboardData) {
   const suspendedKeys = data.apiKeys.filter((key) => ["suspended", "revoked"].includes((key.status ?? "").toLowerCase())).length;
   const usedExternalQr = data.externalQrCodes.filter((qr) => qr.isUsed).length;
   const invalidScans = data.externalQrCodes.reduce((sum, qr) => sum + (qr.scanLogs ?? []).filter((log) => !log.valid).length, 0);
-  const offlineTickets = data.tickets.filter((ticketItem) => ticketItem.hasOfflineQr).length;
 
   return {
     paidOrders: paidOrders.length,
@@ -324,8 +321,7 @@ function getMetrics(data: DashboardData) {
     activeKeys,
     suspendedKeys,
     usedExternalQr,
-    invalidScans,
-    offlineTickets
+    invalidScans
   };
 }
 

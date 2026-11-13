@@ -23,7 +23,8 @@ export class WebhookDeliveryService {
   async enqueue(tx: Prisma.TransactionClient, rentalId: string | null | undefined, event: string, data: unknown, dedupeKey?: string) {
     if (!rentalId) return null;
     const rental = await tx.apiRentalOrder.findUnique({ where: { id: rentalId } });
-    if (!rental?.callbackUrl) return null;
+    // Webhooks are part of the Business plan (and Gate Kit, which is Business + hardware).
+    if (!rental?.callbackUrl || rental.plan !== "business") return null;
     let storedSecret = rental.webhookSecret;
     if (!storedSecret) {
       const generated = sealSecret(generateSecret("whsec_"));

@@ -61,6 +61,24 @@ export class ApiRentalDto {
   @IsInt() @Min(1) duration!: number;
   @IsOptional() @IsArray() @IsIn(["qr:create", "qr:read", "ticket:verify"], { each: true }) scopes?: Array<"qr:create" | "qr:read" | "ticket:verify">;
   @IsOptional() @IsIn(["payos_demo", "momo"]) payment_method?: "payos_demo" | "momo";
+  /** Gate Kit: number of hardware gates shipped with a Business plan (validated in rental-service). */
+  @IsOptional() @IsInt() @Min(0) hardware_gates?: number;
+  @IsOptional() @IsObject() shipping?: { name?: string; phone?: string; address?: string; note?: string };
+}
+
+export class RenewApiRentalDto {
+  @IsIn([1, 3, 12]) duration!: 1 | 3 | 12;
+  @IsOptional() @IsIn(["payos_demo", "momo"]) payment_method?: "payos_demo" | "momo";
+}
+
+export class UpdateApiRentalDto {
+  @IsOptional() @IsString() @MaxLength(120) app_name?: string;
+  @IsOptional() @IsString() @MaxLength(2048) website?: string;
+  @IsOptional() @IsString() @MaxLength(2048) callback_url?: string;
+}
+
+export class PayApiRentalDto {
+  @IsOptional() @IsIn(["payos_demo", "momo"]) payment_method?: "payos_demo" | "momo";
 }
 
 export class UpdateApiKeyScopesDto {
@@ -91,7 +109,7 @@ export class BuyTicketDto {
 }
 
 export class PayosWebhookDto {
-  @IsOptional() @IsIn(["initial", "remaining"]) payment_stage?: "initial" | "remaining";
+  @IsOptional() @IsIn(["initial", "remaining", "renewal"]) payment_stage?: "initial" | "remaining" | "renewal";
   @IsString() order_id!: string;
   @IsString() @IsOptional() kind?: "rental" | "ticket" | "api";
 }

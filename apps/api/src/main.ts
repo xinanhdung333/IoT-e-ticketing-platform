@@ -24,6 +24,7 @@ async function bootstrap() {
       "Idempotency-Key",
       "X-API-Explorer",
       "X-Demo-Scan",
+      "X-Gate-Token",
       "X-CSRF-Token",
       "X-Payment-Expires",
       "X-Payment-Signature"

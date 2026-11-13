@@ -24,6 +24,10 @@ type PaidApiRental = {
 type RentalCheckout = { id: string; type: "RENT" | "BUY"; total: number; depositAmount: number; remainingAmount: number; remainingPaidAmount: number; remainingPaymentStatus: string; product?: { name: string }; quantity: number; duration: number };
 type PaymentInfo = { bank_name: string; account_number: string; account_name: string; amount: number };
 
+// One request per MoMo return URL: the first successful call is the only one that receives the one-time API key,
+// so React's double-run of effects in development must not send (and drop) a second one.
+const momoReturns = new Map<string, Promise<{ paid: boolean; result_code?: unknown; order?: unknown }>>();
+
 export function PaymentClient() {
   const search = useSearchParams();
   const orderId = search.get("order_id") || "";
@@ -178,9 +182,46 @@ export function PaymentClient() {
 
   useEffect(() => {
     if (gateway !== "momo") return;
-    setStatus("momo_returned");
-    setMessage("Da quay lai tu MoMo sandbox. Trang thai don hang se duoc cap nhat khi backend nhan IPN MoMo hop le.");
-  }, [gateway]);
+    // MoMo appends its signed result to this URL. Forward it so the backend can verify and mark the order paid
+    // (on localhost MoMo's server-to-server IPN cannot reach us).
+    const fields = ["partnerCode", "orderId", "requestId", "amount", "orderInfo", "orderType", "transId", "resultCode", "message", "payType", "responseTime", "extraData", "signature"];
+    const result = Object.fromEntries(fields.map((name) => [name, search.get(name) ?? ""]));
+    if (!result.signature) {
+      setStatus("momo_returned");
+      setMessage("Đã quay lại từ MoMo nhưng không có kết quả giao dịch. Kiểm tra trạng thái đơn trong dashboard.");
+      return;
+    }
+    let active = true;
+    let pending = momoReturns.get(result.signature);
+    if (!pending) {
+      pending = api<{ paid: boolean; result_code?: unknown; order?: unknown }>("/webhooks/momo/return", { method: "POST", body: JSON.stringify(result) });
+      momoReturns.set(result.signature, pending);
+    }
+    pending
+      .then((response) => {
+        if (!active) return;
+        if (!response.paid) {
+          setStatus("error");
+          setMessage(`MoMo báo giao dịch chưa thành công: ${result.message || `mã ${result.resultCode}`}. Bạn có thể thanh toán lại trong mục Đơn thuê API.`);
+          return;
+        }
+        const order = response.order;
+        if (kind === "ticket" && order && typeof order === "object" && "tickets" in order) {
+          setTickets(((order as PaidTicketOrder).tickets ?? []).filter((ticket) => ticket.qrJwt));
+        }
+        if (kind === "api" && order && typeof order === "object" && "api_key_once" in order) {
+          setApiKeyOnce(String((order as PaidApiRental).api_key_once ?? ""));
+        }
+        setStatus("paid");
+        setMessage("Thanh toán MoMo thành công, đơn hàng đã được cập nhật.");
+      })
+      .catch((error) => {
+        if (!active) return;
+        setStatus("error");
+        setMessage(error instanceof Error ? error.message : "Không xác nhận được kết quả MoMo.");
+      });
+    return () => { active = false; };
+  }, [gateway, kind, search]);
 
   return (
     <main className="shell py-16">
@@ -263,7 +304,15 @@ export function PaymentClient() {
         </section>
       )}
 
-      {status === "paid" && kind === "api" && !apiKeyOnce && (
+      {status === "paid" && kind === "api" && !apiKeyOnce && paymentStage === "renewal" && (
+        <section className="panel mx-auto mt-8 max-w-3xl p-6 text-center">
+          <h2 className="text-2xl font-semibold tracking-tight">Đã gia hạn gói API</h2>
+          <p className="mt-3 text-sm leading-6 text-zinc-600">API key và cấu hình giữ nguyên; ngày hết hạn mới hiện trong mục Đơn thuê API.</p>
+          <Link href="/dashboard/api-rental" className="btn btn-primary mt-5">Xem Đơn thuê API</Link>
+        </section>
+      )}
+
+      {status === "paid" && kind === "api" && !apiKeyOnce && paymentStage !== "renewal" && (
         <section className="panel mx-auto mt-8 max-w-3xl p-6 text-center">
           <h2 className="text-2xl font-semibold tracking-tight">Đơn thuê API đã active</h2>
           <p className="mt-3 text-sm leading-6 text-zinc-600">
@@ -348,7 +397,7 @@ function TicketCard({ ticket, index }: { ticket: PaidTicket; index: number }) {
       <div className="mt-5 grid gap-4 sm:grid-cols-[160px_1fr]">
         <div className="relative flex aspect-square items-center justify-center rounded-lg border border-zinc-200 bg-white p-4">
           <div className={revealed ? "" : "blur-md"}>
-            <QRCodeSVG id={qrId} value={ticket.qrOfflineJwt ?? ticket.qrJwt} size={128} level="H" includeMargin />
+            <QRCodeSVG id={qrId} value={ticket.qrJwt} size={128} level="H" includeMargin />
           </div>
           {!revealed && <span className="absolute rounded-lg bg-white/90 px-3 py-1 text-xs font-medium text-zinc-700">Đang che</span>}
         </div>
@@ -356,16 +405,6 @@ function TicketCard({ ticket, index }: { ticket: PaidTicket; index: number }) {
           <label className="grid gap-2 text-sm font-medium">
             Chuỗi code check vé
             <textarea className="field min-h-24 text-xs" value={revealed ? ticket.qrJwt : "Bấm Mở mã để xem chuỗi JWT"} readOnly />
-            {ticket.qrOfflineJwt && (
-              <div className="mt-3 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-left">
-                <p className="text-xs font-semibold text-emerald-800">Offline JWT (RS256)</p>
-                <p className="mt-1 line-clamp-2 break-all text-xs text-emerald-700">{ticket.qrOfflineJwt}</p>
-                <button className="btn btn-secondary mt-3 text-xs" onClick={() => void navigator.clipboard.writeText(ticket.qrOfflineJwt!)}>
-                  <Copy size={14} />
-                  Copy offline JWT
-                </button>
-              </div>
-            )}
           </label>
           <div className="flex flex-wrap gap-2">
             <button className="btn btn-secondary text-sm" disabled={!revealed} onClick={copyCode}>

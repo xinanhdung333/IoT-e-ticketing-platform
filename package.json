@@ -7,18 +7,28 @@
     "packages/*"
   ],
   "scripts": {
-    "dev": "concurrently \"npm run dev -w @smartqr/api\" \"npm run dev -w @smartqr/web\"",
+    "dev": "concurrently \"npm run dev -w @smartqr/api\" \"npm run dev -w @smartqr/web\" \"npm run dev -w @smartqr/scanner\"",
+    "dev:scanner": "npm run dev -w @smartqr/scanner",
     "dev:ticket-service": "npm run dev -w @smartqr/ticket-service",
     "dev:rental-service": "npm run dev -w @smartqr/rental-service",
     "dev:qr-service": "npm run dev -w @smartqr/qr-service",
-    "start:local": "concurrently \"npm run start -w @smartqr/api\" \"npm run start -w @smartqr/web\"",
-    "build": "npm run build -w @smartqr/api && npm run build -w @smartqr/web",
+    "start:local": "concurrently \"npm run start -w @smartqr/api\" \"npm run start -w @smartqr/web\" \"npm run start -w @smartqr/scanner\"",
+    "build": "npm run build -w @smartqr/api && npm run build -w @smartqr/web && npm run build -w @smartqr/scanner",
     "lint": "npm run lint -w @smartqr/web",
     "db:generate": "npm run db:generate -w @smartqr/database",
     "db:migrate": "npm run db:migrate -w @smartqr/database",
     "db:migrate:deploy": "npm run db:migrate:deploy -w @smartqr/database",
     "db:seed": "npm run db:seed -w @smartqr/database",
-    "db:setup": "npm run db:generate && npm run db:migrate && npm run db:seed"
+    "db:setup": "npm run db:generate && npm run db:migrate && npm run db:seed",
+    "test:gate": "npm test -w @smartqr/local-gate",
+    "test:ticket-security": "npm run test:security -w @smartqr/ticket-service",
+    "test:security": "npm run build -w @smartqr/api && npm run build -w @smartqr/ticket-service && node --test apps/api/test/show-ticket-signing.unit.mjs apps/api/test/gate-device-sync.unit.mjs apps/ticket-service/test/ed25519-verification.test.mjs && npm run test:gate",
+    "seed:show-gate-demo": "node --env-file=.env apps/gate/seed-demo.mjs",
+    "demo:show-gate": "node --env-file=.env apps/gate/demo-end-to-end.mjs",
+    "demo:show-gate:local": "node apps/gate/demo.mjs",
+    "gateway": "npm run start -w @smartqr/local-gateway",
+    "gateway:demo": "npm run demo-seed -w @smartqr/local-gateway",
+    "test:gateway": "npm test -w @smartqr/local-gateway"
   },
   "devDependencies": {
     "concurrently": "^9.0.1",

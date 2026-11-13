@@ -30,7 +30,9 @@ export class ApiKeyGuard implements CanActivate {
 
     const raw = request.headers["x-api-key"];
     if (!raw || Array.isArray(raw) || typeof raw !== "string") throw new UnauthorizedException("Missing API key");
-    const key = await this.auth.getApiKey(raw);
+    // An exit scan ("out") is allowed after the rental lapses: people must always be able to leave.
+    const exitScan = request.originalUrl.split("?")[0] === "/api/v1/tickets/verify" && request.body?.direction === "out";
+    const key = await this.auth.getApiKey(raw, { allowExpiredRental: exitScan });
     if (!key) throw new UnauthorizedException("Invalid API key");
     request.apiKey = key;
     if (!ipAllowed(request.ip ?? "", key.allowedIps)) throw new ForbiddenException({ error: "ip_not_allowed", message: "Request IP is not allowed for this API key" });

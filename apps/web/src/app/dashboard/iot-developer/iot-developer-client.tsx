@@ -1,431 +1,213 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
-import { decodeProtectedHeader, importSPKI, jwtVerify, type KeyLike } from "jose";
-import { CheckCircle2, Copy, KeyRound, Loader2, RefreshCw, Router, ScanLine, Server, ShieldCheck, Wifi, WifiOff } from "lucide-react";
-import { API_URL } from "@/lib/api";
-import { readPrunedUsedMap } from "@/lib/offline-scan";
+import { CheckCircle2, Copy, Cpu, Loader2, Router, ScanLine, Server, Wifi, WifiOff, XCircle } from "lucide-react";
+import { API_URL, SCANNER_URL } from "@/lib/api";
 
-type RevokedMap = Record<string, string>;
-type UsageEvent = { jti: string; gate_id: string; used_at: string; resource_type: "external_qr" | "ticket" };
-type OfflinePayload = { jti?: string; tenant_id?: string; type?: string; resource_type?: string; resource_id?: string; exp?: number };
-type SyncState = {
-  tenantId: string | null;
-  publicKeyCached: boolean;
-  revokedCount: number;
-  queuedCount: number;
-  lastSync: string | null;
-};
+// Developer page for the LAN setup: ESP32 gates -> Laptop Gateway (8080) -> online API.
+type Health = { status: string; server_online: boolean; mode: string; show_id: string | null; show_name?: string | null; ready: boolean; tickets_total: number; tickets_used: number; pending_sync: number };
+type ScanResult = { valid?: boolean; code?: string; message?: string; oled?: string[]; buyer_name?: string | null; tier?: string | null; ms?: number; error?: string };
 
-const SYNC_INTERVAL_MS = 30_000;
+const STORAGE = "smartqr_iot_dev_lan_v1";
+const GATES = ["gate-1", "gate-2", "gate-3"];
 
 export function IotDeveloperClient() {
+  const [gatewayUrl, setGatewayUrl] = useState("http://localhost:8080");
+  const [gateId, setGateId] = useState("gate-1");
+  const [gateKey, setGateKey] = useState("");
   const [apiKey, setApiKey] = useState("");
-  const [gateId, setGateId] = useState("iot-dev-gate-01");
-  const [qrInput, setQrInput] = useState("");
-  const [offlineMode, setOfflineMode] = useState(false);
+  const [qr, setQr] = useState("");
+  const [health, setHealth] = useState<Health | null>(null);
+  const [healthError, setHealthError] = useState("");
+  const [result, setResult] = useState<ScanResult | null>(null);
   const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState("");
-  const [result, setResult] = useState<unknown>(null);
   const [log, setLog] = useState<string[]>([]);
-  const [syncState, setSyncState] = useState<SyncState>({ tenantId: null, publicKeyCached: false, revokedCount: 0, queuedCount: 0, lastSync: null });
-  const publicKeyRef = useRef<KeyLike | null>(null);
-  const legacyPublicKeyRef = useRef<KeyLike | null>(null);
-  const storageKeys = useMemo(() => iotStorageKeys(apiKey), [apiKey]);
-
-  function pushLog(line: string) {
-    setLog((current) => [`${new Date().toLocaleTimeString("vi-VN")} - ${line}`, ...current].slice(0, 60));
-  }
-
-  function refreshState() {
-    if (!apiKey.trim()) {
-      setSyncState({ tenantId: null, publicKeyCached: false, revokedCount: 0, queuedCount: 0, lastSync: null });
-      return;
-    }
-    const revoked = readJson<RevokedMap>(storageKeys.revoked, {});
-    const queue = readJson<UsageEvent[]>(storageKeys.queue, []);
-    setSyncState({
-      tenantId: window.localStorage.getItem(storageKeys.tenantId),
-      publicKeyCached: Boolean(window.localStorage.getItem(storageKeys.publicKey)),
-      revokedCount: Object.keys(revoked).length,
-      queuedCount: queue.length,
-      lastSync: window.localStorage.getItem(storageKeys.since)
-    });
-  }
 
   useEffect(() => {
-    publicKeyRef.current = null;
-    legacyPublicKeyRef.current = null;
-    if (!apiKey.trim()) return;
-    void loadCachedKeys();
-    refreshState();
-  }, [apiKey]);
-
-  useEffect(() => {
-    if (!apiKey.trim() || offlineMode) return;
-    void syncDevice();
-    const interval = window.setInterval(() => void syncDevice(), SYNC_INTERVAL_MS);
-    return () => window.clearInterval(interval);
-  }, [apiKey, offlineMode]);
-
-  async function loadCachedKeys() {
-    const publicKey = window.localStorage.getItem(storageKeys.publicKey);
-    const legacyPublicKey = window.localStorage.getItem(storageKeys.legacyPublicKey);
-    if (publicKey) publicKeyRef.current = await importSPKI(publicKey, "RS256");
-    if (legacyPublicKey) legacyPublicKeyRef.current = await importSPKI(legacyPublicKey, "RS256");
-  }
-
-  async function fetchPublicKey() {
-    assertApiKey(apiKey);
-    const response = await fetch(`${API_URL}/api/v1/gates/public-key`, { headers: { "x-api-key": apiKey.trim() } });
-    const body = await readBody(response);
-    if (!response.ok) throw new Error(messageFromBody(body, "Khong tai duoc public key"));
-    const data = body as { public_key: string; tenant_id: string; legacy_public_key?: string | null };
-    publicKeyRef.current = await importSPKI(data.public_key, "RS256");
-    window.localStorage.setItem(storageKeys.publicKey, data.public_key);
-    window.localStorage.setItem(storageKeys.tenantId, data.tenant_id);
-    if (data.legacy_public_key) {
-      legacyPublicKeyRef.current = await importSPKI(data.legacy_public_key, "RS256");
-      window.localStorage.setItem(storageKeys.legacyPublicKey, data.legacy_public_key);
-    } else {
-      legacyPublicKeyRef.current = null;
-      window.localStorage.removeItem(storageKeys.legacyPublicKey);
-    }
-    pushLog(`Da sync public key cho tenant ${data.tenant_id}`);
-  }
-
-  async function syncRevokedDelta() {
-    assertApiKey(apiKey);
-    const since = window.localStorage.getItem(storageKeys.since) ?? new Date(0).toISOString();
-    const response = await fetch(`${API_URL}/api/v1/gates/revoked-delta?since=${encodeURIComponent(since)}`, {
-      headers: { "x-api-key": apiKey.trim() }
-    });
-    const body = await readBody(response);
-    if (!response.ok) throw new Error(messageFromBody(body, "Khong sync duoc revoked-delta"));
-    const data = body as { revoked: { jti: string; revoked_at: string }[]; server_time: string };
-    const revoked = readJson<RevokedMap>(storageKeys.revoked, {});
-    for (const item of data.revoked) revoked[item.jti] = item.revoked_at;
-    window.localStorage.setItem(storageKeys.revoked, JSON.stringify(revoked));
-    window.localStorage.setItem(storageKeys.since, data.server_time);
-    pushLog(data.revoked.length ? `Revoked delta +${data.revoked.length}` : "Revoked delta khong co ban ghi moi");
-  }
-
-  async function flushQueue() {
-    assertApiKey(apiKey);
-    const queue = readJson<UsageEvent[]>(storageKeys.queue, []);
-    if (!queue.length) {
-      pushLog("Queue trong, khong co usage event can day");
-      return;
-    }
-    const response = await fetch(`${API_URL}/api/v1/gates/usage-events`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "x-api-key": apiKey.trim() },
-      body: JSON.stringify({ events: queue })
-    });
-    const body = await readBody(response);
-    if (!response.ok) throw new Error(messageFromBody(body, "Khong day duoc usage queue"));
-    window.localStorage.setItem(storageKeys.queue, "[]");
-    pushLog(`Da day ${queue.length} usage event len server`);
-    setResult(body);
-  }
-
-  async function syncDevice() {
-    if (!apiKey.trim() || offlineMode) return;
-    setBusy(true);
-    setMessage("");
     try {
-      await fetchPublicKey();
-      await syncRevokedDelta();
-      await flushQueue();
+      const saved = JSON.parse(window.localStorage.getItem(STORAGE) ?? "null") as { gatewayUrl?: string; gateId?: string } | null;
+      if (saved?.gatewayUrl) setGatewayUrl(saved.gatewayUrl);
+      if (saved?.gateId) setGateId(saved.gateId);
+    } catch { /* storage unavailable */ }
+  }, []);
+
+  useEffect(() => {
+    try { window.localStorage.setItem(STORAGE, JSON.stringify({ gatewayUrl, gateId })); } catch { /* storage unavailable */ }
+  }, [gatewayUrl, gateId]);
+
+  const base = gatewayUrl.trim().replace(/\/$/, "");
+  const pushLog = (line: string) => setLog((current) => [`${new Date().toLocaleTimeString("vi-VN")} - ${line}`, ...current].slice(0, 40));
+
+  async function checkGateway() {
+    setBusy(true);
+    setHealthError("");
+    try {
+      const response = await fetch(`${base}/api/health?gate_id=${encodeURIComponent(gateId)}`, { headers: gateKey ? { "X-Gate-Key": gateKey } : {}, signal: AbortSignal.timeout(3000) });
+      if (!response.ok) throw new Error(`Gateway trả lỗi ${response.status}`);
+      const data = await response.json() as Health;
+      setHealth(data);
+      pushLog(`Gateway OK · show ${data.show_name ?? data.show_id ?? "chưa đồng bộ"} · ${data.tickets_total} vé`);
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : "Sync that bai");
-      pushLog(`Sync loi: ${error instanceof Error ? error.message : "unknown"}`);
-    } finally {
-      refreshState();
-      setBusy(false);
-    }
+      setHealth(null);
+      const text = error instanceof TypeError || (error instanceof Error && error.name === "TimeoutError")
+        ? `Không gọi được ${base}. Kiểm tra gateway đang chạy và có "${window.location.origin}" trong cors_origins của gateway-config.json.`
+        : error instanceof Error ? error.message : "Không kiểm tra được gateway";
+      setHealthError(text);
+      pushLog(text);
+    } finally { setBusy(false); }
+  }
+
+  async function scanViaGateway() {
+    setBusy(true);
+    try {
+      const response = await fetch(`${base}/api/scan`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Gate-Key": gateKey },
+        body: JSON.stringify({ gate_id: gateId, qr: qr.trim() }),
+        signal: AbortSignal.timeout(3000)
+      });
+      const body = await response.json().catch(() => ({ error: `HTTP ${response.status}` })) as ScanResult;
+      setResult(body);
+      pushLog(`LAN ${gateId}: ${body.valid ? "HỢP LỆ" : "TỪ CHỐI"} ${body.code ?? body.error ?? ""}`);
+    } catch {
+      setResult({ valid: false, error: `Không gọi được gateway ${base}` });
+      pushLog("LAN: không gọi được gateway");
+    } finally { setBusy(false); }
   }
 
   async function verifyOnline() {
     setBusy(true);
-    setMessage("");
     try {
-      assertApiKey(apiKey);
       const response = await fetch(`${API_URL}/api/v1/tickets/verify`, {
         method: "POST",
         headers: { "Content-Type": "application/json", "x-api-key": apiKey.trim() },
-        body: JSON.stringify({ ticket_code: qrInput.trim(), gate_id: gateId.trim() || "iot-dev-gate-01" })
+        body: JSON.stringify({ ticket_code: qr.trim(), gate_id: gateId })
       });
-      const body = await readBody(response);
-      setResult(body);
-      pushLog(response.ok ? "Verify online da goi server" : `Verify online bi tu choi HTTP ${response.status}`);
-    } catch (error) {
-      setResult({ valid: false, error: error instanceof Error ? error.message : "Verify online that bai" });
-    } finally {
-      setBusy(false);
-      refreshState();
-    }
+      const body = await response.json().catch(() => ({ error: `HTTP ${response.status}` })) as ScanResult & { reason?: string };
+      setResult({ ...body, message: body.message ?? body.reason });
+      pushLog(`Online: ${body.valid ? "HỢP LỆ" : "TỪ CHỐI"} ${body.reason ?? body.error ?? ""}`);
+    } catch {
+      setResult({ valid: false, error: `Không gọi được API ${API_URL}` });
+    } finally { setBusy(false); }
   }
 
-  async function verifyOffline() {
-    setBusy(true);
-    setMessage("");
-    try {
-      if (!publicKeyRef.current) await loadCachedKeys();
-      if (!publicKeyRef.current) throw new Error("Chua co public key cache. Hay bam Sync device khi con mang.");
-      const token = offlineTokenFromInput(qrInput);
-      if (!token) throw new Error("Khong tim thay qr_offline_jwt trong input");
-      const header = decodeProtectedHeader(token);
-      if (header.alg !== "RS256") throw new Error(`Token nay la ${header.alg ?? "unknown"}, chi dung cho verify online. Offline can qr_offline_jwt ky RS256.`);
-      const payload = await verifyOfflineToken(token);
-      const expectedTenantId = window.localStorage.getItem(storageKeys.tenantId);
-      if (!expectedTenantId) throw new Error("Chua co tenant_id cache");
-      if (payload.tenant_id !== expectedTenantId) throw new Error("Ve khong thuoc tenant cua device nay");
-      if (payload.type !== "ticket_offline" && payload.type !== "external_qr_offline") throw new Error("Token offline khong dung loai ho tro");
-      if (!payload.jti) throw new Error("Token thieu jti");
-
-      const revoked = readJson<RevokedMap>(storageKeys.revoked, {});
-      if (revoked[payload.jti]) {
-        const denied = { valid: false, offline: true, reason: `Resource da bi revoke luc ${revoked[payload.jti]}`, jti: payload.jti };
-        setResult(denied);
-        pushLog(`Offline deny: ${payload.jti} da revoke`);
-        return;
-      }
-
-      const used = readPrunedUsedMap(storageKeys.used);
-      if (used[payload.jti]) {
-        const denied = { valid: false, offline: true, reason: `Da quet tren device nay luc ${used[payload.jti]}`, jti: payload.jti };
-        setResult(denied);
-        pushLog(`Offline deny: ${payload.jti} da used local`);
-        return;
-      }
-
-      const usedAt = new Date().toISOString();
-      used[payload.jti] = usedAt;
-      window.localStorage.setItem(storageKeys.used, JSON.stringify(used));
-      const queue = readJson<UsageEvent[]>(storageKeys.queue, []);
-      queue.push({
-        jti: payload.jti,
-        gate_id: gateId.trim() || "iot-dev-gate-01",
-        used_at: usedAt,
-        resource_type: payload.type === "ticket_offline" ? "ticket" : "external_qr"
-      });
-      window.localStorage.setItem(storageKeys.queue, JSON.stringify(queue));
-      setResult({ valid: true, offline: true, jti: payload.jti, resource_type: payload.resource_type, resource_id: payload.resource_id, queued: true });
-      pushLog(`Offline allow: ${payload.jti}, da dua vao usage queue`);
-    } catch (error) {
-      setResult({ valid: false, offline: true, error: error instanceof Error ? error.message : "Verify offline that bai" });
-    } finally {
-      setBusy(false);
-      refreshState();
-    }
-  }
-
-  async function verifyOfflineToken(token: string) {
-    try {
-      const { payload } = await jwtVerify<OfflinePayload>(token, publicKeyRef.current!, { algorithms: ["RS256"], clockTolerance: 300 });
-      return payload;
-    } catch (error) {
-      if (!legacyPublicKeyRef.current) throw error;
-      const { payload } = await jwtVerify<OfflinePayload>(token, legacyPublicKeyRef.current, { algorithms: ["RS256"], clockTolerance: 300 });
-      return payload;
-    }
-  }
-
-  function clearDeviceCache() {
-    for (const key of Object.values(storageKeys)) window.localStorage.removeItem(key);
-    publicKeyRef.current = null;
-    legacyPublicKeyRef.current = null;
-    setResult(null);
-    pushLog("Da xoa cache cua device/fingerprint hien tai");
-    refreshState();
-  }
+  const curl = `curl -X POST ${base}/api/scan \\
+  -H "Content-Type: application/json" \\
+  -H "X-Gate-Key: <khóa của ${gateId}>" \\
+  -d '{"gate_id":"${gateId}","qr":"<nội dung QR vé>"}'`;
 
   async function copyCurl() {
-    await navigator.clipboard.writeText(`curl -X POST ${API_URL}/api/v1/tickets/verify \\
-  -H "Content-Type: application/json" \\
-  -H "X-API-KEY: ${apiKey.trim() || "$SMARTQR_SCAN_KEY"}" \\
-  -d '{"ticket_code":"<qr_jwt_or_ticket_code>","gate_id":"${gateId.trim() || "iot-dev-gate-01"}"}'`);
-    pushLog("Da copy lenh cURL verify online");
+    try { await navigator.clipboard.writeText(curl); pushLog("Đã copy lệnh cURL"); } catch { pushLog("Trình duyệt chặn copy, hãy bôi đen để copy"); }
   }
 
   return (
     <div className="grid gap-6">
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <p className="text-sm font-medium text-zinc-500">IoT for Developer</p>
-          <h1 className="mt-1 text-2xl font-semibold tracking-tight md:text-3xl">Tich hop may quet truoc khi co phan cung</h1>
-          <p className="mt-2 max-w-2xl text-sm leading-6 text-zinc-600">
-            Trang nay gia lap mot thiet bi ben ngoai: chi dung API key qua header, cache public key/revoked-delta rieng va day usage queue ve server khi co mang.
-          </p>
-        </div>
-        <button className={`btn ${offlineMode ? "btn-primary" : "btn-secondary"} h-10 text-sm`} onClick={() => setOfflineMode((value) => !value)}>
-          {offlineMode ? <WifiOff size={16} /> : <Wifi size={16} />}
-          {offlineMode ? "Dang gia lap offline" : "Dang online"}
-        </button>
+      <div>
+        <p className="text-sm font-medium text-zinc-500">IoT for Developer</p>
+        <h1 className="mt-1 text-2xl font-semibold tracking-tight md:text-3xl">Tích hợp cổng ESP32 qua mạng LAN</h1>
+        <p className="mt-2 max-w-3xl text-sm leading-6 text-zinc-600">
+          Cổng ESP32 không gọi thẳng server. Mỗi cổng gửi mã vé tới <b>Laptop Gateway</b> trong mạng LAN; laptop giữ bản sao vé của show,
+          kiểm tra chữ ký Ed25519, chặn quét trùng giữa mọi cổng và tự đồng bộ với server khi có Internet.
+        </p>
       </div>
 
       <section className="grid gap-3 md:grid-cols-4">
-        <StatusTile icon={<KeyRound size={16} />} label="Device auth" value={apiKey.trim() ? "X-API-KEY set" : "Chua co key"} />
-        <StatusTile icon={<ShieldCheck size={16} />} label="Public key" value={syncState.publicKeyCached ? "Da cache" : "Chua sync"} />
-        <StatusTile icon={<RefreshCw size={16} />} label="Revoked cache" value={`${syncState.revokedCount} jti`} />
-        <StatusTile icon={<Server size={16} />} label="Usage queue" value={`${syncState.queuedCount} event`} />
+        <Tile icon={health ? <Wifi size={16} /> : <WifiOff size={16} />} label="Laptop Gateway" value={health ? "Đang chạy" : "Chưa kiểm tra"} />
+        <Tile icon={<Server size={16} />} label="Show đang phục vụ" value={health?.show_name ?? health?.show_id ?? "—"} />
+        <Tile icon={<ScanLine size={16} />} label="Vé đã vào / tổng" value={health ? `${health.tickets_used} / ${health.tickets_total}` : "—"} />
+        <Tile icon={<Router size={16} />} label="Đồng bộ server" value={health ? (health.mode === "demo" ? "Chế độ demo" : health.server_online ? `Có mạng · chờ ${health.pending_sync}` : "Mất mạng, vẫn quét") : "—"} />
       </section>
 
-      {message && <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">{message}</div>}
-
-      <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_380px]">
-        <section className="panel grid gap-5 p-5">
-          <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-zinc-100"><Router size={18} /></div>
-            <div>
-              <h2 className="font-semibold">Device config</h2>
-              <p className="mt-1 text-sm text-zinc-600">Dung show scan key hoac rental key co scope `ticket:verify`.</p>
+      <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_400px]">
+        <div className="grid content-start gap-6">
+          <section className="panel grid gap-4 p-5">
+            <h2 className="font-semibold">1. Kết nối Laptop Gateway</h2>
+            <div className="grid gap-3 sm:grid-cols-3">
+              <label className="grid gap-2 text-sm font-medium">Địa chỉ gateway
+                <input id="iot-gateway-url" className="field" value={gatewayUrl} onChange={(event) => setGatewayUrl(event.target.value)} placeholder="http://192.168.0.10:8080" />
+              </label>
+              <label className="grid gap-2 text-sm font-medium">Cổng ESP32
+                <select id="iot-gate-id" className="field" value={gateId} onChange={(event) => setGateId(event.target.value)}>
+                  {GATES.map((gate) => <option key={gate}>{gate}</option>)}
+                </select>
+              </label>
+              <label className="grid gap-2 text-sm font-medium">X-Gate-Key
+                <input id="iot-gate-key" className="field" type="password" value={gateKey} onChange={(event) => setGateKey(event.target.value)} placeholder="trong gateway-config.json" />
+              </label>
             </div>
-          </div>
-          <label className="grid gap-2 text-sm font-medium">
-            API key cua may quet
-            <input className="field" value={apiKey} onChange={(event) => setApiKey(event.target.value)} placeholder="sq_live_... / sk_live_..." />
-          </label>
-          <label className="grid gap-2 text-sm font-medium">
-            Gate ID
-            <input className="field" value={gateId} onChange={(event) => setGateId(event.target.value)} />
-          </label>
-          <div className="flex flex-wrap gap-2">
-            <button className="btn btn-primary h-10 text-sm" onClick={() => void syncDevice()} disabled={busy || offlineMode || !apiKey.trim()}>
-              {busy ? <Loader2 size={16} className="animate-spin" /> : <RefreshCw size={16} />}
-              Sync device
-            </button>
-            <button className="btn btn-secondary h-10 text-sm" onClick={() => void flushQueue()} disabled={busy || offlineMode || !apiKey.trim()}>
-              <Server size={16} />
-              Flush queue
-            </button>
-            <button className="btn btn-secondary h-10 text-sm" onClick={clearDeviceCache} disabled={!apiKey.trim()}>
-              Xoa cache
-            </button>
-          </div>
-          <div className="grid gap-2 rounded-lg border border-zinc-200 bg-zinc-50 p-4 text-xs text-zinc-600">
-            <p>Tenant: <b className="text-zinc-900">{syncState.tenantId ?? "chua biet"}</b></p>
-            <p>Last sync: <b className="text-zinc-900">{syncState.lastSync ? new Date(syncState.lastSync).toLocaleString("vi-VN") : "chua sync"}</b></p>
-            <p>Cache fingerprint: <code>{apiKey.trim() ? apiKey.trim().slice(0, 10) + "..." : "empty"}</code></p>
-          </div>
-        </section>
+            <div className="flex flex-wrap items-center gap-2">
+              <button className="btn btn-primary h-10 text-sm" onClick={() => void checkGateway()} disabled={busy}>
+                {busy ? <Loader2 size={16} className="animate-spin" /> : <Wifi size={16} />} Kiểm tra gateway
+              </button>
+              <a className="btn btn-secondary h-10 text-sm" href={base} target="_blank" rel="noreferrer"><Server size={16} /> Dashboard gateway</a>
+              <a className="btn btn-secondary h-10 text-sm" href={`${SCANNER_URL}/mo-phong`} target="_blank" rel="noreferrer"><Cpu size={16} /> Mô phỏng mạch</a>
+            </div>
+            {healthError && <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">{healthError}</p>}
+          </section>
 
-        <aside className="panel p-5">
-          <div className="flex items-center justify-between gap-3">
-            <h2 className="font-semibold">HTTP sample</h2>
-            <button className="btn btn-secondary h-9 px-3 text-xs" onClick={() => void copyCurl()}><Copy size={13} /> Copy</button>
-          </div>
-          <pre className="mt-4 overflow-auto rounded-lg bg-zinc-950 p-4 text-xs leading-6 text-zinc-100">{`POST ${API_URL}/api/v1/tickets/verify
-X-API-KEY: ${apiKey.trim() || "<scan_key>"}
+          <section className="panel grid gap-4 p-5">
+            <h2 className="font-semibold">2. Quét thử một vé</h2>
+            <textarea id="iot-qr" className="field min-h-28 font-mono text-xs" value={qr} onChange={(event) => setQr(event.target.value)} placeholder="Dán mã vé (copy ở Dashboard → Show hoặc Vé đã mua)" />
+            <label className="grid gap-2 text-sm font-medium">API key ticket:verify <span className="text-xs font-normal text-zinc-500">chỉ cần khi xác minh online trực tiếp lên server</span>
+              <input id="iot-api-key" className="field" value={apiKey} onChange={(event) => setApiKey(event.target.value)} placeholder="sq_live_..." />
+            </label>
+            <div className="flex flex-wrap gap-2">
+              <button className="btn btn-primary h-10 text-sm" onClick={() => void scanViaGateway()} disabled={busy || !qr.trim() || !gateKey}>
+                <Router size={16} /> Quét qua gateway (LAN)
+              </button>
+              <button className="btn btn-secondary h-10 text-sm" onClick={() => void verifyOnline()} disabled={busy || !qr.trim() || !apiKey.trim()}>
+                <Server size={16} /> Xác minh online (API)
+              </button>
+            </div>
+            {result && (
+              <div className={`rounded-lg border p-4 ${result.valid ? "border-emerald-200 bg-emerald-50" : "border-red-200 bg-red-50"}`}>
+                <p className={`flex items-center gap-2 font-semibold ${result.valid ? "text-emerald-800" : "text-red-800"}`}>
+                  {result.valid ? <CheckCircle2 size={18} /> : <XCircle size={18} />}
+                  {result.message ?? result.error ?? (result.valid ? "Hợp lệ" : "Từ chối")}
+                </p>
+                {result.oled && <p className="mt-2 font-mono text-xs text-zinc-700">OLED: {result.oled.join(" | ")}</p>}
+                <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-all text-xs text-zinc-700">{JSON.stringify(result, null, 2)}</pre>
+              </div>
+            )}
+          </section>
+        </div>
 
-{
-  "ticket_code": "<qr_jwt_or_code>",
-  "gate_id": "${gateId}"
+        <aside className="grid content-start gap-6">
+          <section className="panel p-5">
+            <div className="flex items-center justify-between gap-3">
+              <h2 className="font-semibold">ESP32 gọi gateway</h2>
+              <button className="btn btn-secondary h-9 px-3 text-xs" onClick={() => void copyCurl()}><Copy size={13} /> Copy</button>
+            </div>
+            <pre className="mt-3 overflow-x-auto rounded-lg bg-zinc-950 p-4 text-xs leading-5 text-zinc-100">{curl}</pre>
+            <pre className="mt-3 overflow-x-auto rounded-lg bg-zinc-100 p-4 text-xs leading-5 text-zinc-800">{`200 → {
+  "valid": true,
+  "code": "accepted",
+  "message": "Hợp lệ - mời vào",
+  "oled": ["MOI VAO", "NGUYEN VAN AN"]
 }`}</pre>
+            <p className="mt-3 text-xs leading-5 text-zinc-500">
+              Mã từ chối: already_used, not_in_list, revoked, expired, wrong_event, bad_signature, unknown_key. Firmware mẫu:
+              <code> apps/local-gateway/firmware/esp32-gate</code>.
+            </p>
+          </section>
+          <section className="panel p-5">
+            <h2 className="font-semibold">Nhật ký</h2>
+            <div className="mt-3 grid max-h-64 gap-1 overflow-auto font-mono text-xs text-zinc-600">
+              {log.length ? log.map((line, index) => <p key={index}>{line}</p>) : <p>Chưa có thao tác.</p>}
+            </div>
+          </section>
         </aside>
       </div>
-
-      <section className="panel grid gap-5 p-5">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h2 className="font-semibold">Scan sandbox</h2>
-            <p className="mt-1 text-sm text-zinc-600">Online goi backend. Offline verify RSA local, check revoked cache va dua usage vao queue.</p>
-          </div>
-          <span className="rounded-full border border-zinc-200 bg-zinc-50 px-3 py-1 text-xs font-medium text-zinc-600">
-            {offlineMode ? "Local verify only" : "Backend verify available"}
-          </span>
-        </div>
-        <textarea className="field min-h-36" value={qrInput} onChange={(event) => setQrInput(event.target.value)} placeholder="Dan qr_jwt, ticket_code, qr_offline_jwt hoac JSON response co qr_offline_jwt" />
-        <div className="flex flex-wrap gap-2">
-          <button className="btn btn-primary h-10 text-sm" onClick={() => void verifyOnline()} disabled={busy || !qrInput.trim() || !apiKey.trim()}>
-            {busy ? <Loader2 size={16} className="animate-spin" /> : <ScanLine size={16} />}
-            Verify online
-          </button>
-          <button className="btn btn-secondary h-10 text-sm" onClick={() => void verifyOffline()} disabled={busy || !qrInput.trim() || !apiKey.trim()}>
-            <WifiOff size={16} />
-            Verify offline local
-          </button>
-        </div>
-      </section>
-
-      <div className="grid gap-6 lg:grid-cols-2">
-        <section className="panel p-5">
-          <div className="flex items-center gap-2"><CheckCircle2 size={17} /><h2 className="font-semibold">Result</h2></div>
-          <pre className="mt-4 max-h-96 overflow-auto rounded-lg bg-zinc-50 p-4 text-xs leading-6">{JSON.stringify(result, null, 2)}</pre>
-        </section>
-        <section className="panel p-5">
-          <h2 className="font-semibold">Device log</h2>
-          <div className="mt-4 grid max-h-96 gap-2 overflow-auto text-sm">
-            {log.map((line, index) => <p key={`${line}:${index}`} className="text-zinc-600">{line}</p>)}
-            {!log.length && <p className="text-zinc-500">Chua co log.</p>}
-          </div>
-        </section>
-      </div>
     </div>
   );
 }
 
-function StatusTile({ icon, label, value }: { icon: ReactNode; label: string; value: string }) {
+function Tile({ icon, label, value }: { icon: ReactNode; label: string; value: string }) {
   return (
-    <div className="rounded-lg border border-zinc-200 bg-white p-4">
-      <div className="flex items-center gap-2 text-zinc-500">{icon}<span className="text-xs font-medium uppercase">{label}</span></div>
-      <p className="mt-2 text-sm font-semibold text-zinc-900">{value}</p>
+    <div className="panel min-w-0 p-4">
+      <div className="flex items-center gap-2 text-xs font-medium uppercase tracking-wide text-zinc-500">{icon}{label}</div>
+      <b className="mt-2 block truncate text-sm">{value}</b>
     </div>
   );
-}
-
-function iotStorageKeys(apiKey: string) {
-  const fingerprint = apiKey.trim().slice(0, 24).replace(/[^a-zA-Z0-9_-]/g, "_") || "empty";
-  return {
-    publicKey: `iot_dev_public_key_v1:${fingerprint}`,
-    legacyPublicKey: `iot_dev_legacy_public_key_v1:${fingerprint}`,
-    tenantId: `iot_dev_tenant_id_v1:${fingerprint}`,
-    revoked: `iot_dev_revoked_v1:${fingerprint}`,
-    since: `iot_dev_since_v1:${fingerprint}`,
-    used: `iot_dev_used_v1:${fingerprint}`,
-    queue: `iot_dev_queue_v1:${fingerprint}`
-  };
-}
-
-function offlineTokenFromInput(value: string) {
-  const trimmed = value.trim();
-  if (!trimmed) return null;
-  if (trimmed.split(".").length === 3) return trimmed;
-  try {
-    const parsed = JSON.parse(trimmed) as { qr_offline_jwt?: string; qrOfflineJwt?: string; qr?: { offline_jwt?: string }; offline?: { jwt?: string } };
-    return parsed.qr_offline_jwt ?? parsed.qrOfflineJwt ?? parsed.qr?.offline_jwt ?? parsed.offline?.jwt ?? null;
-  } catch {
-    return null;
-  }
-}
-
-function readJson<T>(key: string, fallback: T): T {
-  try {
-    return JSON.parse(window.localStorage.getItem(key) ?? "") as T;
-  } catch {
-    return fallback;
-  }
-}
-
-async function readBody(response: Response) {
-  const text = await response.text();
-  try {
-    return text ? JSON.parse(text) : null;
-  } catch {
-    return text;
-  }
-}
-
-function messageFromBody(body: unknown, fallback: string) {
-  if (body && typeof body === "object") {
-    const record = body as { message?: string; error?: string };
-    return record.message ?? record.error ?? fallback;
-  }
-  return typeof body === "string" && body ? body : fallback;
-}
-
-function assertApiKey(apiKey: string) {
-  if (!apiKey.trim()) throw new Error("Nhap API key cua device truoc");
 }

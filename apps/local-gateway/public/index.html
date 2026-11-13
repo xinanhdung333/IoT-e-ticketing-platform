@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SmartQR Laptop Gateway</title>
+<style>
+  :root { --bg:#fafafa; --panel:#fff; --text:#18181b; --muted:#71717a; --line:#e4e4e7; --ok:#047857; --okbg:#ecfdf5; --bad:#b91c1c; --badbg:#fef2f2; --warn:#b45309; --warnbg:#fffbeb; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:14px/1.5 Inter, "Segoe UI", system-ui, sans-serif; }
+  header { display:flex; flex-wrap:wrap; gap:12px; align-items:center; justify-content:space-between; padding:20px 24px; border-bottom:1px solid var(--line); background:var(--panel); }
+  h1 { margin:0; font-size:20px; letter-spacing:-.02em; }
+  h2 { margin:0 0 12px; font-size:15px; }
+  .sub { color:var(--muted); font-size:12px; }
+  main { padding:20px 24px; display:grid; gap:16px; max-width:1280px; margin:0 auto; }
+  .grid { display:grid; gap:16px; grid-template-columns:repeat(auto-fit, minmax(160px, 1fr)); }
+  .two { display:grid; gap:16px; grid-template-columns:minmax(0, 1fr) minmax(0, 1fr); }
+  @media (max-width: 900px) { .two { grid-template-columns:1fr; } }
+  .panel { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:16px; min-width:0; }
+  .stat b { display:block; font-size:22px; letter-spacing:-.02em; }
+  .stat span { color:var(--muted); font-size:12px; text-transform:uppercase; letter-spacing:.06em; }
+  input, select, textarea, button { font:inherit; border:1px solid var(--line); border-radius:8px; padding:8px 10px; background:#fff; color:inherit; }
+  textarea { width:100%; min-height:70px; font-family:ui-monospace, Consolas, monospace; font-size:12px; }
+  button { cursor:pointer; background:#18181b; color:#fff; border-color:#18181b; }
+  button.ghost { background:#fff; color:#18181b; }
+  .row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+  table { width:100%; border-collapse:collapse; font-size:13px; }
+  th, td { text-align:left; padding:6px 8px; border-bottom:1px solid var(--line); white-space:nowrap; }
+  th { color:var(--muted); font-weight:500; font-size:12px; }
+  .scroll { overflow:auto; max-height:360px; }
+  .pill { display:inline-block; padding:1px 8px; border-radius:999px; font-size:12px; }
+  .ok { background:var(--okbg); color:var(--ok); } .bad { background:var(--badbg); color:var(--bad); } .warn { background:var(--warnbg); color:var(--warn); }
+  .result { margin-top:12px; padding:14px; border-radius:10px; border:1px solid var(--line); display:none; }
+  .result.ok, .result.bad { display:block; }
+  .result b { font-size:18px; display:block; }
+  .mono { font-family:ui-monospace, Consolas, monospace; font-size:12px; }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>SmartQR Laptop Gateway</h1>
+    <div class="sub">Máy chủ local trong LAN · các cổng ESP32 gọi <span class="mono">POST /api/scan</span></div>
+  </div>
+  <div class="row">
+    <span id="online" class="pill warn">Đang kiểm tra…</span>
+    <input id="adminKey" type="password" placeholder="Admin key" size="22">
+    <button id="saveKey" class="ghost">Lưu</button>
+    <button id="syncNow">Đồng bộ ngay</button>
+  </div>
+</header>
+<main>
+  <section class="grid" id="stats"></section>
+  <div class="sub" id="syncInfo"></div>
+  <section class="panel" style="margin-top:12px">
+    <h2>Mã thuê API (Smart Pass, mã giảm giá, vé tháng)</h2>
+    <div class="sub">Dán API key có quyền <code>ticket:verify</code> của gói thuê. Gateway tải khóa công khai + danh sách mã, cổng LAN quét được cả khi mất mạng; lượt dùng tự đẩy lên server khi có mạng.</div>
+    <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:8px">
+      <input id="apiKey" type="password" placeholder="sq_live_... hoặc sq_test_..." size="40">
+      <button id="apiLink">Liên kết</button>
+      <button id="apiUnlink" class="ghost">Tắt</button>
+    </div>
+    <div class="sub" id="apiInfo" style="margin-top:6px"></div>
+  </section>
+
+  <section class="two">
+    <div class="panel">
+      <h2>Quét thử (giả lập đầu quét)</h2>
+      <div class="row" style="margin-bottom:8px">
+        <select id="gateSel"></select>
+        <button id="scanBtn">Quét vé</button>
+        <button id="lookupBtn" class="ghost">Chỉ tra cứu</button>
+      </div>
+      <textarea id="qr" placeholder="Dán nội dung QR của vé (payload.signature)"></textarea>
+      <div id="result" class="result"></div>
+      <div id="demoBox" style="display:none; margin-top:12px">
+        <h2>Vé demo</h2>
+        <div class="scroll" style="max-height:200px"><table><thead><tr><th>Người mua</th><th>Hạng</th><th>Trạng thái</th><th></th></tr></thead><tbody id="demoRows"></tbody></table></div>
+      </div>
+    </div>
+    <div class="panel">
+      <h2>Các cổng</h2>
+      <div class="scroll"><table><thead><tr><th>Cổng</th><th>IP</th><th>Lần cuối</th><th>Hợp lệ</th><th>Từ chối</th></tr></thead><tbody id="gateRows"></tbody></table></div>
+    </div>
+  </section>
+
+  <section class="panel">
+    <div class="row" style="justify-content:space-between"><h2>Lượt quét gần nhất</h2><span class="sub">tự làm mới 2 giây</span></div>
+    <div class="scroll"><table><thead><tr><th>Giờ</th><th>Cổng</th><th>Kết quả</th><th>Lý do</th><th>Mã vé</th><th>Đồng bộ</th></tr></thead><tbody id="scanRows"></tbody></table></div>
+  </section>
+
+  <section class="panel">
+    <div class="row" style="margin-bottom:8px">
+      <h2 style="margin:0 8px 0 0">Danh sách vé (DB offline)</h2>
+      <input id="q" placeholder="Tìm mã vé, tên, mã đơn">
+      <select id="status"><option value="">Tất cả</option><option value="unused">Chưa dùng</option><option value="used">Đã dùng</option></select>
+      <button id="searchBtn" class="ghost">Tìm</button>
+    </div>
+    <div class="scroll"><table><thead><tr><th>Mã vé</th><th>Người mua</th><th>Hạng</th><th>Trạng thái</th><th>Dùng lúc</th><th>Cổng</th></tr></thead><tbody id="ticketRows"></tbody></table></div>
+  </section>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const time = v => v ? new Date(v).toLocaleTimeString("vi-VN", { hour12: false }) : "—";
+let adminKey = "";
+try { adminKey = localStorage.getItem("gw_admin_key") || ""; } catch {}
+$("adminKey").value = adminKey;
+
+async function api(path, init = {}) {
+  const res = await fetch(path, { ...init, headers: { "content-type": "application/json", "x-admin-key": adminKey, ...(init.headers || {}) } });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.message || res.status);
+  return body;
+}
+
+function stat(label, value) { return `<div class="panel stat"><span>${esc(label)}</span><b>${esc(value)}</b></div>`; }
+
+async function refreshStats() {
+  try {
+    const s = await api("/api/stats");
+    $("online").className = "pill " + (s.mode === "demo" ? "warn" : s.server_online ? "ok" : "bad");
+    $("online").textContent = s.mode === "demo" ? "Chế độ demo" : s.server_online ? "Server online: kết nối" : "Server online: mất kết nối (vẫn quét được)";
+    $("stats").innerHTML = stat("Vé trong DB", s.tickets_total) + stat("Đã vào cổng", s.tickets_used) + stat("Lượt quét", s.scans_total) + stat("Chờ đồng bộ", s.pending_sync) + stat("Khóa show", s.keys) + stat("Vé thu hồi", s.revoked) + stat("Mã thuê API", s.api_codes_total);
+    $("apiInfo").textContent = s.api_link_enabled ? `Đang nhận mã thuê API của ${s.api_tenant_id || "…"} · ${s.api_codes_total} mã · chờ đẩy ${s.api_codes_pending} lượt · tải lúc ${time(s.last_api_pull_at)}` : "Chưa liên kết - cổng LAN chỉ nhận vé show.";
+    $("syncInfo").textContent = `Show: ${s.show_name ? `${s.show_name}${s.show_location ? " - " + s.show_location : ""}` : s.show_id || "chưa đồng bộ"} · Cổng server: ${s.server_gate_id || "—"} · Kéo vé: ${time(s.last_tickets_pull_at)} · Đẩy log: ${time(s.last_push_at)}` + (s.last_sync_error ? ` · Lỗi: ${s.last_sync_error}` : "");
+    const sel = $("gateSel");
+    if (!sel.options.length) sel.innerHTML = s.gates_configured.map(g => `<option value="${esc(g.id)}">${esc(g.name)} (${esc(g.id)})</option>`).join("");
+    $("demoBox").style.display = s.mode === "demo" ? "block" : "none";
+    if (s.mode === "demo") refreshDemo();
+  } catch (e) {
+    $("online").className = "pill bad";
+    $("online").textContent = adminKey ? "Sai admin key" : "Nhập admin key";
+  }
+}
+
+async function refreshLive() {
+  try {
+    const [gates, scans] = await Promise.all([api("/api/gates"), api("/api/scans?limit=60")]);
+    $("gateRows").innerHTML = gates.map(g => `<tr><td>${esc(g.gate_id)}</td><td class="mono">${esc(g.ip || "—")}</td><td>${time(g.last_seen)}</td><td>${g.ok_count}</td><td>${g.fail_count}</td></tr>`).join("") || `<tr><td colspan="5" class="sub">Chưa có cổng nào kết nối</td></tr>`;
+    $("scanRows").innerHTML = scans.map(s => `<tr><td>${time(s.scanned_at)}</td><td>${esc(s.gate_id)}</td><td><span class="pill ${s.result === "ACCEPTED" ? "ok" : "bad"}">${s.result === "ACCEPTED" ? "Mời vào" : "Từ chối"}</span></td><td>${esc(s.reason)}</td><td class="mono">${esc((s.tid || "").slice(0, 12))}</td><td>${s.synced ? esc(s.server_result || "đã gửi") : '<span class="pill warn">chờ</span>'}</td></tr>`).join("");
+  } catch {}
+}
+
+async function searchTickets() {
+  try {
+    const rows = await api(`/api/tickets?limit=200&q=${encodeURIComponent($("q").value)}&status=${$("status").value}`);
+    $("ticketRows").innerHTML = rows.map(t => `<tr><td class="mono">${esc(t.tid.slice(0, 16))}</td><td>${esc(t.buyer_name || "—")}</td><td>${esc(t.tier)}</td><td><span class="pill ${t.is_used ? "warn" : "ok"}">${t.is_used ? "Đã dùng" : "Chưa dùng"}</span></td><td>${time(t.used_at)}</td><td>${esc(t.used_gate || "")}</td></tr>`).join("");
+  } catch (e) { $("ticketRows").innerHTML = `<tr><td colspan="6" class="sub">${esc(e.message)}</td></tr>`; }
+}
+
+async function refreshDemo() {
+  try {
+    const rows = await api("/api/demo/tickets");
+    $("demoRows").innerHTML = rows.map((t, i) => `<tr><td>${esc(t.buyer_name)}</td><td>${esc(t.tier)}</td><td>${t.used ? "Đã dùng" : "Chưa dùng"}</td><td><button class="ghost" data-i="${i}">Chọn</button></td></tr>`).join("");
+    $("demoRows").querySelectorAll("button").forEach(b => b.onclick = () => { $("qr").value = rows[Number(b.dataset.i)].qr; });
+  } catch {}
+}
+
+function showResult(r) {
+  const el = $("result");
+  el.className = "result " + (r.valid ? "ok" : "bad");
+  el.innerHTML = `<b>${r.valid ? "✔ " : "✘ "}${esc(r.message)}</b><div class="sub">${esc(r.buyer_name || "")} ${r.tier ? "· " + esc(r.tier) : ""} · ${esc(r.code)} · ${r.ms != null ? r.ms.toFixed(1) + " ms" : ""}</div><div class="mono">OLED: ${esc((r.oled || []).join(" | "))}</div>`;
+}
+
+$("saveKey").onclick = () => { adminKey = $("adminKey").value.trim(); try { localStorage.setItem("gw_admin_key", adminKey); } catch {} refreshStats(); refreshLive(); searchTickets(); };
+$("syncNow").onclick = async () => { $("syncNow").disabled = true; try { await api("/api/sync", { method: "POST" }); } catch (e) { alert(e.message); } $("syncNow").disabled = false; refreshStats(); searchTickets(); };
+$("scanBtn").onclick = async () => { try { showResult(await api("/api/scan", { method: "POST", body: JSON.stringify({ gate_id: $("gateSel").value, qr: $("qr").value }) })); } catch (e) { showResult({ valid: false, message: e.message, code: "error" }); } refreshLive(); refreshStats(); };
+$("lookupBtn").onclick = async () => { try { showResult(await api("/api/lookup", { method: "POST", body: JSON.stringify({ qr: $("qr").value }) })); } catch (e) { showResult({ valid: false, message: e.message, code: "error" }); } };
+async function linkApi(apiKey) {
+  $("apiInfo").textContent = "Đang liên kết…";
+  try { const r = await api("/api/api-link", { method: "POST", body: JSON.stringify({ api_key: apiKey }) }); $("apiInfo").textContent = r.message; $("apiKey").value = ""; }
+  catch (e) { $("apiInfo").textContent = e.message; }
+  refreshStats();
+}
+$("apiLink").onclick = () => { const k = $("apiKey").value.trim(); if (k) linkApi(k); };
+$("apiUnlink").onclick = () => linkApi("");
+$("searchBtn").onclick = searchTickets;
+$("q").onkeydown = e => { if (e.key === "Enter") searchTickets(); };
+
+refreshStats(); refreshLive(); searchTickets();
+setInterval(refreshLive, 2000);
+setInterval(refreshStats, 5000);
+</script>
+</body>
+</html>

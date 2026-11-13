@@ -1,0 +1,30 @@
+PASS  Gate Kit refused on Starter  -> gate_kit_requires_business
+PASS  Gate Kit refuses a bad phone number  -> shipping.phone must be a Vietnamese phone number
+PASS  Gate Kit order: Business 1 month + 2 gates  -> 3479000
+PASS  hardware and shipping stored  -> {"name":"Nguyễn Văn A","phone":"0912345678","address":"12 Lý Thường Kiệt, Hoàn Kiếm, Hà Nội"}
+PASS  paid: API key issued, no secrets in response  -> ACTIVE
+PASS  period: active until ~1 month from now  -> 2026-12-11T16:40:40.260Z
+PASS  new key works
+PASS  renewal link (3 months, plan price only)  -> 1497000
+PASS  renewed: +3 months from the old end, pending cleared  -> 2027-03-11T16:40:40.260Z
+PASS  paying the same renewal twice does not add more  -> 401
+PASS  same API key still works after renewal
+PASS  MoMo renewal paid 1 month (amount wins over a later 12-month pick)  -> 2027-04-11T16:40:40.260Z
+PASS  Business rental with a callback URL gets webhooks
+PASS  Starter rental gets no webhooks (Business feature)
+PASS  expired rental: exit scan still lets people out  -> 201
+PASS  expired rental: claiming "out" at an entry gate is still refused  -> API rental has expired - entry refused (exit still allowed)
+PASS  expired rental: pass page shows paused, no code  -> paused
+PASS  expired rental: gateway sync refused (it keeps the last known expiry)  -> 403
+PASS  gateway bootstrap carries the paid-until date  -> 2027-04-11T16:40:40.260Z
+PASS  expired rental: management API refused  -> rental_expired
+PASS  expired rental: verify refused  -> rental_expired
+PASS  expired rental: create refused  -> rental_expired
+PASS  create code with the rental key  -> 201
+PASS  gateway pulled the tenant key and codes  -> 4 codes, ok
+PASS  offline scan accepted, holder shown  -> accepted
+PASS  offline use pushed to the server once  -> server use_count 1
+PASS  re-sent event is not counted twice  -> 1
+PASS  online use synced down: gateway knows the code is used up
+
+ALL PASSED

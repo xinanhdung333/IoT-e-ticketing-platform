@@ -5,6 +5,13 @@ import { PayosWebhookDto } from "../dto";
 import { PlatformService } from "../services/platform.service";
 import { RedisService } from "../services/redis.service";
 
+/** Paid orders go back to the browser (to show the one-time API key); never with the rental's stored secrets. */
+function withoutSecrets<T>(order: T): T {
+  if (!order || typeof order !== "object" || Array.isArray(order)) return order;
+  const { signingSecret: _signing, webhookSecret: _webhook, ...rest } = order as Record<string, unknown>;
+  return rest as T;
+}
+
 @Controller("webhooks")
 export class WebhooksController {
   constructor(private readonly platform: PlatformService, private readonly redis: RedisService) {}
@@ -13,12 +20,12 @@ export class WebhooksController {
   async paymentQr(
     @Query("order_id") orderId: string,
     @Query("kind") kind: "rental" | "ticket" | "api",
-    @Query("payment_stage") stage: "initial" | "remaining" = "initial",
+    @Query("payment_stage") stage: "initial" | "remaining" | "renewal" = "initial",
     @Query("expires") expires: string,
     @Query("signature") signature: string,
     @Res() response: Response
   ) {
-    if (!orderId || !["rental", "ticket", "api"].includes(kind) || !["initial", "remaining"].includes(stage) || !expires || !signature) {
+    if (!orderId || !["rental", "ticket", "api"].includes(kind) || !["initial", "remaining", "renewal"].includes(stage) || !expires || !signature) {
       throw new BadRequestException({ error: "invalid_payment_qr", message: "Payment QR link is invalid." });
     }
     await this.verifyPaymentLink(orderId, kind, stage, expires, signature, false);
@@ -28,7 +35,7 @@ export class WebhooksController {
   }
 
   @Get("payos-demo/info")
-  async paymentInfo(@Query("order_id") orderId: string, @Query("kind") kind: "rental" | "ticket" | "api", @Query("payment_stage") stage: "initial" | "remaining" = "initial", @Query("expires") expires: string, @Query("signature") signature: string) {
+  async paymentInfo(@Query("order_id") orderId: string, @Query("kind") kind: "rental" | "ticket" | "api", @Query("payment_stage") stage: "initial" | "remaining" | "renewal" = "initial", @Query("expires") expires: string, @Query("signature") signature: string) {
     await this.verifyPaymentLink(orderId, kind, stage, expires, signature, false);
     return this.platform.getPayosDemoInfo(orderId, kind, stage);
   }
@@ -40,20 +47,37 @@ export class WebhooksController {
     } else {
       await this.verifyPayosDemo(timestamp, nonce, signature, req?.rawBody ?? Buffer.from(JSON.stringify(dto)));
     }
-    return this.platform.webhook(dto.order_id, dto.kind, dto.payment_stage);
+    return withoutSecrets(await this.platform.webhook(dto.order_id, dto.kind, dto.payment_stage));
   }
 
   @Post("momo")
   async momo(@Body() dto: Record<string, unknown>) {
+    return this.handleMomoResult(dto);
+  }
+
+  /**
+   * The browser comes back from MoMo with the same signed result fields as the IPN in the URL.
+   * On localhost MoMo's IPN can never reach us, so the return page forwards them here; the HMAC
+   * signature (MoMo secret key) proves they came from MoMo, exactly like the IPN.
+   */
+  @Post("momo/return")
+  async momoReturn(@Body() dto: Record<string, unknown>) {
+    return this.handleMomoResult(dto);
+  }
+
+  private async handleMomoResult(dto: Record<string, unknown>) {
     this.verifyMomoIpn(dto);
+    // MoMo needs a new orderId per attempt: "<id>-remaining-<ts>", "<id>-renewal-<ts>", "<id>-retry-<ts>".
     const rawOrderId = String(dto.orderId ?? "");
-    const orderId = rawOrderId.includes("-remaining-") ? rawOrderId.split("-remaining-")[0] : rawOrderId;
+    const [orderId, suffix] = rawOrderId.split(/-(remaining|renewal|retry)-/);
     if (!orderId) throw new BadRequestException({ error: "invalid_momo_order", message: "MoMo orderId is required" });
     if (Number(dto.resultCode) !== 0) {
       return { received: true, paid: false, order_id: orderId, result_code: dto.resultCode };
     }
-    const paid = await this.platform.webhook(orderId);
-    return { received: true, paid: true, order_id: orderId, order: paid };
+    const paid = suffix === "renewal"
+      ? await this.platform.markApiRentalRenewed(orderId, Number(dto.amount))
+      : await this.platform.webhook(orderId);
+    return { received: true, paid: true, order_id: orderId, order: withoutSecrets(paid) };
   }
 
   private async verifyPaymentLink(orderId: string, kind: PayosWebhookDto["kind"], stage: PayosWebhookDto["payment_stage"], expires: string, signature: string, consume = true) {

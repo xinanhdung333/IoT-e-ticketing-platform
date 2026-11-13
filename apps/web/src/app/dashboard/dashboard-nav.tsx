@@ -35,7 +35,6 @@ import {
   Truck,
   UserRound,
   Webhook,
-  WifiOff,
   X
 } from "lucide-react";
 import { API_URL } from "@/lib/api";
@@ -57,12 +56,12 @@ const primaryNav = [
   ["Show", "/dashboard/shows", Radio],
   ["API Keys", "/dashboard/api-keys", KeyRound],
   ["IoT Developer", "/dashboard/iot-developer", Code2],
+  ["Vận hành trực tiếp", "/dashboard/van-hanh", Activity],
   ["Giao dịch", "/dashboard/payments", Banknote],
   ["Payout", "/dashboard/settings/payout", Settings],
   ["Vé đã mua", "/dashboard/tickets", Ticket],
   ["Tài liệu nội bộ", "/dashboard/documents", FileText],
   ["Quét thử", "/dashboard/scan", ScanLine],
-  ["Cổng offline", "/dashboard/gate-offline", WifiOff],
   ["Cá nhân", "/dashboard/profile", UserRound]
 ] as const;
 

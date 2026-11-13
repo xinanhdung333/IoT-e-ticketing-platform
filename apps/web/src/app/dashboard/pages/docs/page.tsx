@@ -46,6 +46,22 @@ const createResponse = `{
   "status": "active"
 }`;
 
+const accessSetupExample = `# Khu vực gym: tối đa 40 người, phải quét ra mới vào lại, mở 6h-22h
+curl -X PUT $API/api/v1/access/zones/gym \\
+  -H "x-api-key: $KEY" -H "Content-Type: application/json" \\
+  -d '{"name":"Phòng gym","capacity":40,"anti_passback":true,
+       "schedule":{"tz":"Asia/Ho_Chi_Minh","windows":[{"from":"06:00","to":"22:00"}]}}'
+
+# Cổng vào / cổng ra của khu gym
+curl -X PUT $API/api/v1/access/gates/gym-in -H "x-api-key: $KEY" \\
+  -H "Content-Type: application/json" -d '{"zone":"gym","direction":"in"}'
+curl -X PUT $API/api/v1/access/gates/gym-out -H "x-api-key: $KEY" \\
+  -H "Content-Type: application/json" -d '{"zone":"gym","direction":"out"}'
+
+# Chặn khi điểm rủi ro >= 70, cảnh báo từ 40
+curl -X PUT $API/api/v1/access/policy -H "x-api-key: $KEY" \\
+  -H "Content-Type: application/json" -d '{"risk_block_at":70,"risk_warn_at":40}'`;
+
 const verifyResponse = `{
   "valid": true,
   "type": "external_qr",
@@ -123,6 +139,7 @@ export default function DocsPage() {
               <li><code>customer_ref</code>, <code>payload</code>, <code>metadata</code>: thông tin bổ sung tùy chọn.</li>
               <li><code>ttl_seconds</code>: thời hạn từ 60 giây đến tối đa 365 ngày; mặc định 30 ngày.</li>
               <li><code>max_uses</code>: số lần sử dụng tối đa, mặc định 1. Có thể giới hạn bằng <code>allowed_gate_ids</code>.</li>
+              <li><strong>Smart Pass</strong>: <code>holder_name</code>, <code>holder_photo_url</code> (ảnh hiện cho bảo vệ khi quét), <code>dynamic: true</code> (cổng chỉ nhận mã đổi mỗi 30 giây trên trang pass, ảnh chụp màn hình không dùng được). Phản hồi có <code>pass_url</code> để gửi cho khách; kết quả verify trả thêm <code>holder</code>. Metadata <code>pass_title</code> đặt tiêu đề thẻ.</li>
               <li><code>Idempotency-Key</code>: tùy chọn để retry an toàn; gửi lại cùng key và cùng body sẽ nhận kết quả cũ.</li>
             </ul>
           </div>
@@ -150,6 +167,30 @@ export default function DocsPage() {
             <pre className="mt-3 overflow-auto rounded-lg bg-zinc-950 p-4 text-xs leading-5 text-zinc-100"><code>{verifyResponse}</code></pre>
             <p className="mt-3 text-sm leading-5 text-zinc-600">Luôn kiểm tra <code>valid</code>. Khi đã hết hạn, bị thu hồi, dùng hết lượt hoặc không đúng cổng, API từ chối; không coi mọi HTTP 200 là thành công.</p>
           </div>
+        </div>
+      </Reveal>
+
+      <Reveal className="mt-8 panel overflow-hidden">
+        <div className="border-b border-zinc-200 bg-zinc-50 p-5 md:p-6">
+          <h2 className="flex items-center gap-2 text-xl font-semibold tracking-tight"><ShieldCheck size={19} />Kiểm soát ra vào nâng cao</h2>
+          <p className="mt-2 text-sm leading-6 text-zinc-600">Khu vực, giờ mở cửa, chống quay vòng, sức chứa, chấm điểm rủi ro và cảnh báo webhook. Quản lý bằng <code>/api/v1/access/*</code> (đọc: <code>qr:read</code>, sửa: <code>qr:create</code>) hoặc giao diện <Link className="font-medium underline underline-offset-4" href="/dashboard/van-hanh">Vận hành trực tiếp</Link>.</p>
+        </div>
+        <div className="grid gap-5 p-5 md:p-6 lg:grid-cols-2">
+          <div>
+            <h3 className="text-sm font-semibold">Thiết lập</h3>
+            <pre className="mt-3 overflow-auto rounded-lg bg-zinc-950 p-4 text-xs leading-5 text-zinc-100"><code>{accessSetupExample}</code></pre>
+          </div>
+          <ul className="grid content-start gap-2 text-sm leading-5 text-zinc-600">
+            <li><code>PUT /zones/{"{key}"}</code>: <code>name</code>, <code>capacity</code>, <code>near_full_percent</code>, <code>anti_passback</code>, <code>schedule</code>. <code>POST /zones/{"{key}"}/reset</code> đặt số người về 0.</li>
+            <li><code>PUT /gates/{"{gate_id}"}</code>: <code>zone</code>, <code>direction</code> (<code>in</code>/<code>out</code>/<code>both</code>), <code>lat</code>, <code>lng</code>. Cổng hai chiều: gửi <code>direction</code> khi verify.</li>
+            <li>Khi tạo QR: <code>zones</code> (chỉ vào các khu này) và <code>schedule</code> riêng cho thẻ, ví dụ thẻ gym T2/T4/T6 6h–22h.</li>
+            <li><code>PUT /policy</code>: <code>risk_warn_at</code>, <code>risk_block_at</code>, <code>normal_hours</code>, <code>max_travel_speed</code>, <code>alerts</code>. Verify trả <code>risk: {"{ score, level, flags }"}</code>.</li>
+            <li><code>GET /live</code>: số người theo khu, lượt vào/ra mỗi phút, cổng bận. <code>POST /policy/widget</code> tạo widget nhúng công khai.</li>
+            <li>Webhook: <code>access.duplicate_scan</code>, <code>access.risk_warning</code>, <code>access.risk_blocked</code>, <code>gate.repeated_rejects</code>, <code>zone.near_full</code>, <code>zone.full</code>.</li>
+            <li>Lượt quét ra không tiêu lượt, không bị chặn bởi giờ hay hạn dùng.</li>
+            <li><code>valid_for_seconds</code> khi tạo QR: thời lượng tính từ lần vào đầu tiên (vé theo giờ); <code>ttl_seconds</code> là hạn chót phải bắt đầu dùng.</li>
+            <li><code>POST /api/v1/qr-codes/{"{id}"}/extend</code> với <code>extend_seconds</code>, <code>expires_at</code> hoặc <code>add_uses</code>: gia hạn vé tháng, giữ nguyên <code>pass_url</code> và mã QR. Webhook <code>qr.extended</code>.</li>
+          </ul>
         </div>
       </Reveal>
 

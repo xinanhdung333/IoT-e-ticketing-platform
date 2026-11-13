@@ -1,0 +1,12 @@
+{
+  "name": "@smartqr/local-gate",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22.5" },
+  "scripts": {
+    "scan": "node gate.mjs scan",
+    "bootstrap": "node gate.mjs bootstrap",
+    "sync": "node gate.mjs sync",
+    "test": "node --test test/*.test.mjs"
+  }
+}

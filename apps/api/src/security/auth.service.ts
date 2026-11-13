@@ -74,7 +74,7 @@ export class AuthService {
     }
   }
 
-  async getApiKey(apiKey: string) {
+  async getApiKey(apiKey: string, options: { allowExpiredRental?: boolean } = {}) {
     const currentHash = this.hashApiKey(apiKey);
     let key = await this.prisma.apiKey.findUnique({ where: { keyHash: currentHash }, include: { rental: true } });
     if (!key) {
@@ -101,7 +101,7 @@ export class AuthService {
       if (key.status === "suspended" && key.suspendUntil && key.suspendUntil <= new Date()) {
         key = await this.prisma.apiKey.update({ where: { id: key.id }, data: { status: "active", suspendUntil: null }, include: { rental: true } });
       }
-      assertActiveKey(key);
+      assertActiveKey(key, options);
     }
     return key;
   }

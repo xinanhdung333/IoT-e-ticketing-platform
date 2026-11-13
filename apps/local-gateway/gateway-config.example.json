@@ -1,0 +1,17 @@
+{
+  "listen_host": "0.0.0.0",
+  "port": 8080,
+  "api_url": "http://localhost:4000",
+  "server_gate_id": "lan-gateway",
+  "device_token": "",
+  "db_path": "./data/gateway.sqlite",
+  "push_interval_seconds": 10,
+  "pull_interval_seconds": 30,
+  "admin_key": "",
+  "cors_origins": ["http://localhost:3100", "http://127.0.0.1:3100", "http://localhost:3000", "http://127.0.0.1:3000"],
+  "gates": [
+    { "id": "gate-1", "name": "Cổng 1", "ip": "192.168.1.21", "key": "" },
+    { "id": "gate-2", "name": "Cổng 2", "ip": "192.168.1.22", "key": "" },
+    { "id": "gate-3", "name": "Cổng 3", "ip": "192.168.1.23", "key": "" }
+  ]
+}

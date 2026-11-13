@@ -146,7 +146,13 @@ Quản lý show white-label:
 - Xem ticket code/QR.
 - Mở flow quét thử.
 
-### `/dashboard/scan`
+### Gate scanner app
+
+The scanner runs as a separate Next.js workspace on port `3100`, independent of the customer/admin web app on port `3000`. Open `http://localhost:3100`; `/dashboard/scan` redirects there for compatibility. Configure `NEXT_PUBLIC_SCANNER_URL` in the web app and `SCANNER_ORIGIN` in the API for non-local deployments.
+
+The app includes an SVG SP-01 demo board (ESP32, UART QR reader, OLED, servo barrier, buzzer, RGB LED and 5V supply). Enter a gate ID and its one-time device token to bootstrap the show keyring from the API, or expand PEM settings to load a public Ed25519 key manually. Board tests animate each module; scan results drive the display, LED, buzzer and barrier states. The browser demo checks signed show tickets offline using its local keyring and queues accepted scans for device sync when online. Use `apps/gate` SQLite runtime for a dedicated offline gate deployment.
+
+### `/dashboard/scan` (compatibility redirect)
 
 Màn hình kiểm tra vé:
 

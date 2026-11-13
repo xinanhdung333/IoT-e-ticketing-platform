@@ -6,10 +6,12 @@ import { ApiKeyIssuanceService } from "../services/api-key-issuance.service";
 import { PrismaService } from "../services/prisma.service";
 import { RedisService } from "../services/redis.service";
 import { ActivityLogService } from "../services/activity-log.service";
+import { Signer } from "../services/show-ticket-signer.service";
+import { GateDeviceService } from "../services/gate-device.service";
 
 @Controller("admin")
 export class AdminController {
-  constructor(private readonly prisma: PrismaService, private readonly auth: AuthService, private readonly redis: RedisService, private readonly keys: ApiKeyIssuanceService, private readonly activity: ActivityLogService) {}
+  constructor(private readonly prisma: PrismaService, private readonly auth: AuthService, private readonly redis: RedisService, private readonly keys: ApiKeyIssuanceService, private readonly activity: ActivityLogService, private readonly ticketSigner: Signer, private readonly gateDevices: GateDeviceService) {}
 
   @Get("summary")
   async summary(@Headers("authorization") authorization?: string) {
@@ -290,7 +292,8 @@ export class AdminController {
         id: true, slug: true, name: true, status: true, soldTickets: true, totalTickets: true,
         ticketPrice: true, installationStatus: true, scannerCount: true, installationNote: true,
         owner: { select: { id: true, email: true } },
-        apiKeys: { select: { prefix: true, status: true, revokeAt: true } }
+        apiKeys: { select: { prefix: true, status: true, revokeAt: true } },
+        gateDevices: { select: { gateId: true, status: true, maxOfflineMinutes: true, lastSyncAt: true, revokedAt: true } }
       },
       orderBy: { createdAt: "desc" },
       take: 100
@@ -299,9 +302,160 @@ export class AdminController {
 
   @Patch("shows/:id/status")
   async updateShowStatus(@Param("id") id: string, @Body() dto: AdminUpdateShowDto, @Headers("authorization") authorization?: string) {
-    await this.assertAdmin(authorization);
+    const admin = await this.assertAdmin(authorization);
     if (!Object.values(ShowStatus).includes(dto.status as ShowStatus)) throw new NotFoundException("Trạng thái show không hợp lệ");
-    return this.prisma.show.update({ where: { id }, data: { status: dto.status as ShowStatus } });
+    if (dto.status === "ACTIVE") {
+      const show = await this.prisma.show.findUnique({ where: { id } });
+      if (!show) throw new NotFoundException("Show not found");
+      if (!await this.prisma.showSigningKey.findFirst({ where: { showId: id, status: "ACTIVE" } })) await this.ticketSigner.createShowKey(id);
+      const updated = await this.prisma.show.update({ where: { id }, data: { status: "ACTIVE", approvedAt: new Date() } });
+      await this.activity.record({ session: admin, action: "APPROVE_SHOW", targetType: "Show", targetId: id });
+      return updated;
+    }
+    const updated = await this.prisma.show.update({ where: { id }, data: { status: dto.status as ShowStatus } });
+    await this.activity.record({ session: admin, action: "UPDATE_SHOW_STATUS", targetType: "Show", targetId: id, metadata: { status: dto.status } });
+    return updated;
+  }
+
+  @Get("shows/:id/gate-key")
+  async showGateKey(@Param("id") id: string, @Headers("authorization") authorization?: string) {
+    await this.assertAdmin(authorization);
+    const keys = await this.prisma.showSigningKey.findMany({ where: { showId: id, status: { not: "REVOKED" } }, orderBy: { version: "desc" }, select: { kid: true, publicKey: true, version: true, status: true } });
+    if (!keys.length) throw new NotFoundException("Show has no provisionable signing keys");
+    return { show_id: id, keys };
+  }
+
+  @Post("shows/:id/signing-key/rotate")
+  async rotateShowSigningKey(@Param("id") id: string, @Headers("authorization") authorization?: string) {
+    const admin = await this.assertAdmin(authorization);
+    const show = await this.prisma.show.findUnique({ where: { id } });
+    if (!show) throw new NotFoundException("Show not found");
+    await this.prisma.showSigningKey.updateMany({ where: { showId: id, status: "ACTIVE" }, data: { status: "RETIRED", retiredAt: new Date() } });
+    const next = await this.ticketSigner.createShowKey(id);
+    await this.activity.record({ session: admin, action: "ROTATE_SHOW_SIGNING_KEY", targetType: "ShowSigningKey", targetId: next.kid, metadata: { showId: id } });
+    return { show_id: id, ...next };
+  }
+
+  @Post("shows/:id/signing-key/compromise")
+  async revokeCompromisedShowKey(@Param("id") id: string, @Headers("authorization") authorization?: string) {
+    const admin = await this.assertAdmin(authorization);
+    const show = await this.prisma.show.findUnique({ where: { id } });
+    if (!show) throw new NotFoundException("Show not found");
+    await this.prisma.showSigningKey.updateMany({ where: { showId: id, status: { in: ["ACTIVE", "RETIRED"] } }, data: { status: "REVOKED", retiredAt: new Date() } });
+    const replacement = await this.ticketSigner.createShowKey(id);
+    await this.activity.record({ session: admin, action: "REVOKE_COMPROMISED_SHOW_KEY", targetType: "ShowSigningKey", targetId: replacement.kid, metadata: { showId: id } });
+    return { show_id: id, replacement, previous_key_revoked: true, reissue_required: true };
+  }
+
+  @Post("shows/:id/signing-key/finalize")
+  async finalizeShowSigningKeys(@Param("id") id: string, @Headers("authorization") authorization?: string) {
+    const admin = await this.assertAdmin(authorization);
+    const show = await this.prisma.show.findUnique({ where: { id } });
+    if (!show) throw new NotFoundException("Show not found");
+    if (show.status !== "ENDED") throw new ConflictException("Show must be ended before signing keys are archived");
+    const ticketExpiry = new Date((show.endAt ?? show.startAt).getTime() + 24 * 60 * 60 * 1000 + 5 * 60 * 1000);
+    const gates = await this.prisma.gateDevice.findMany({ where: { showId: id, status: "ACTIVE" }, select: { gateId: true, maxOfflineMinutes: true, lastUsageSyncAt: true } });
+    const syncCutoff = new Date(ticketExpiry.getTime() + Math.max(0, ...gates.map(gate => gate.maxOfflineMinutes)) * 60_000);
+    const unsynced = gates.filter(gate => !gate.lastUsageSyncAt || gate.lastUsageSyncAt < syncCutoff).map(gate => gate.gateId);
+    if (unsynced.length) throw new ConflictException({ error: "gates_not_reconciled", message: "Wait for ticket expiry and sync every active gate before archiving private keys", gates: unsynced, required_after: syncCutoff.toISOString() });
+    const [archived, destroyedRevoked] = await this.prisma.$transaction([
+      this.prisma.showSigningKey.updateMany({ where: { showId: id, status: { in: ["ACTIVE", "RETIRED"] } }, data: { status: "ARCHIVED", privateKeyEnc: "", nonce: "", retiredAt: new Date() } }),
+      this.prisma.showSigningKey.updateMany({ where: { showId: id, status: "REVOKED" }, data: { privateKeyEnc: "", nonce: "" } })
+    ]);
+    await this.activity.record({ session: admin, action: "FINALIZE_SHOW_SIGNING_KEYS", targetType: "Show", targetId: id, metadata: { archived: archived.count, destroyedRevoked: destroyedRevoked.count } });
+    return { show_id: id, archived_keys: archived.count, destroyed_revoked_private_keys: destroyedRevoked.count, public_keys_retained: true };
+  }
+
+  @Post("shows/:showId/tickets/:ticketId/revoke")
+  async revokeShowTicket(@Param("showId") showId: string, @Param("ticketId") ticketId: string, @Headers("authorization") authorization?: string) {
+    const admin = await this.assertAdmin(authorization);
+    const ticket = await this.prisma.ticket.findFirst({ where: { id: ticketId, showId } });
+    if (!ticket) throw new NotFoundException("Ticket not found");
+    const show = await this.prisma.show.findUniqueOrThrow({ where: { id: showId }, select: { ownerId: true } });
+    const revokedAt = new Date();
+    await this.prisma.$transaction(async tx => {
+      await tx.revokedResource.upsert({
+        where: { resourceType_jti: { resourceType: "ticket", jti: ticket.jti } },
+        create: { resourceType: "ticket", jti: ticket.jti, revokedAt, tenantId: show.ownerId, showId, userId: show.ownerId, isTest: false },
+        update: { revokedAt, showId }
+      });
+      await tx.ticket.update({ where: { id: ticket.id }, data: { status: "revoked" } });
+    });
+    await this.activity.record({ session: admin, action: "REVOKE_SHOW_TICKET", targetType: "Ticket", targetId: ticketId, metadata: { showId, tid: ticket.jti } });
+    return { revoked: true, tid: ticket.jti, show_id: showId, revoked_at: revokedAt.toISOString() };
+  }
+
+  @Post("shows/:id/tickets/reissue")
+  async reissueShowTickets(@Param("id") id: string, @Headers("authorization") authorization?: string) {
+    const admin = await this.assertAdmin(authorization);
+    const show = await this.prisma.show.findUnique({ where: { id } });
+    if (!show) throw new NotFoundException("Show not found");
+    if (show.status !== "ACTIVE") throw new ConflictException("Show must be active before tickets can be reissued");
+    const tickets = await this.prisma.ticket.findMany({ where: { showId: id }, select: { id: true, jti: true, isUsed: true, tier: true } });
+    const replacements: { ticket: (typeof tickets)[number]; signed: NonNullable<Awaited<ReturnType<Signer["sign"]>>> }[] = [];
+    for (const ticket of tickets.filter(item => !item.isUsed)) {
+      const signed = await this.ticketSigner.sign(id, ticket.tier);
+      if (!signed) throw new ConflictException("Show signing key is unavailable");
+      replacements.push({ ticket, signed });
+    }
+    const now = new Date();
+    await this.prisma.$transaction(async tx => {
+      for (const ticket of tickets) {
+        await tx.revokedResource.upsert({
+          where: { resourceType_jti: { resourceType: "ticket", jti: ticket.jti } },
+          create: { resourceType: "ticket", jti: ticket.jti, revokedAt: now, tenantId: show.ownerId, showId: id, userId: show.ownerId, isTest: false },
+          update: { revokedAt: now, showId: id }
+        });
+        await tx.ticket.update({ where: { id: ticket.id }, data: { status: "revoked" } });
+      }
+      for (const { ticket, signed } of replacements) {
+        await tx.ticket.update({ where: { id: ticket.id }, data: { jti: signed.tid, kid: signed.kid, nbf: signed.nbf, expiresAt: signed.exp, qrJwt: signed.token, qrOfflineJwt: signed.token, status: "issued", isUsed: false, usedAt: null, useCount: 0 } });
+      }
+    });
+    await this.activity.record({ session: admin, action: "REISSUE_SHOW_TICKETS", targetType: "Show", targetId: id, metadata: { count: replacements.length, revokedCount: tickets.length } });
+    return { show_id: id, tickets_reissued: replacements.length, previously_used_tickets_revoked: tickets.filter(ticket => ticket.isUsed).length, old_codes_revoked: tickets.length };
+  }
+
+  @Post("shows/:id/gates")
+  async assignShowGate(@Param("id") id: string, @Body() body: { gate_id?: string; max_offline_minutes?: number }, @Headers("authorization") authorization?: string) {
+    const admin = await this.assertAdmin(authorization);
+    const result = await this.gateDevices.assign(id, body.gate_id ?? "", body.max_offline_minutes ?? 30);
+    await this.activity.record({ session: admin, action: "ASSIGN_SHOW_GATE", targetType: "GateDevice", targetId: result.gate_id, metadata: { showId: id, maxOfflineMinutes: result.max_offline_minutes } });
+    return result;
+  }
+
+  @Get("shows/:id/gates")
+  async listShowGates(@Param("id") id: string, @Headers("authorization") authorization?: string) {
+    await this.assertAdmin(authorization);
+    return this.prisma.gateDevice.findMany({ where: { showId: id }, select: { gateId: true, status: true, maxOfflineMinutes: true, lastSyncAt: true, revokedAt: true, createdAt: true }, orderBy: { createdAt: "asc" } });
+  }
+
+  @Post("shows/:showId/gates/:gateId/revoke")
+  async revokeShowGate(@Param("showId") showId: string, @Param("gateId") gateId: string, @Headers("authorization") authorization?: string) {
+    const admin = await this.assertAdmin(authorization);
+    const result = await this.gateDevices.revoke(showId, gateId);
+    await this.activity.record({ session: admin, action: "REVOKE_SHOW_GATE", targetType: "GateDevice", targetId: gateId, metadata: { showId } });
+    return result;
+  }
+
+  @Get("shows/:id/gate-conflicts")
+  async showGateConflicts(@Param("id") id: string, @Headers("authorization") authorization?: string) {
+    await this.assertAdmin(authorization);
+    return this.gateDevices.conflicts(id);
+  }
+
+  @Get("security/scan-anomalies")
+  async scanAnomalies(@Headers("authorization") authorization?: string) {
+    await this.assertAdmin(authorization);
+    const since = new Date(Date.now() - 24 * 60 * 60 * 1000);
+    const [online, offline] = await Promise.all([
+      this.prisma.ticketScanLog.findMany({ where: { scannedAt: { gte: since }, result: { in: ["rejected", "conflict"] } }, select: { tid: true, showId: true, gateId: true, scannedAt: true, result: true, reason: true }, orderBy: { scannedAt: "desc" }, take: 500 }),
+      this.prisma.gateScanAudit.findMany({ where: { receivedAt: { gte: since }, result: { in: ["REJECTED", "CONFLICT"] } }, select: { tid: true, showId: true, gateId: true, scannedAt: true, result: true, reason: true }, orderBy: { receivedAt: "desc" }, take: 500 })
+    ]);
+    const events = [...online, ...offline].sort((a, b) => b.scannedAt.getTime() - a.scannedAt.getTime());
+    const counts = new Map<string, number>();
+    for (const event of events) if (event.tid) counts.set(event.tid, (counts.get(event.tid) ?? 0) + 1);
+    return { since: since.toISOString(), failed_attempts: events.length, repeated_tids: Array.from(counts).filter(([, count]) => count > 1).map(([tid, count]) => ({ tid, count })), events: events.slice(0, 500) };
   }
 
   @Post("shows/:id/scan-key")
@@ -363,8 +517,8 @@ export class AdminController {
     return this.prisma.ticketOrder.findMany({
       select: {
         id: true, status: true, quantity: true, totalAmount: true, payoutAmount: true,
-        show: { select: { name: true } },
-        tickets: { select: { id: true, isUsed: true } }
+        show: { select: { id: true, name: true } },
+        tickets: { select: { id: true, jti: true, isUsed: true } }
       },
       orderBy: { createdAt: "desc" },
       take: 100

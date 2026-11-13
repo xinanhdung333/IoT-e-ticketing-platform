@@ -62,7 +62,7 @@ export function verifyRequestSignature(secret: string, timestamp: unknown, signa
   }
 }
 
-export function assertActiveKey(key: { status: string; revokeAt: Date | null; suspendUntil?: Date | null; rental?: { status: string } | null }) {
+export function assertActiveKey(key: { status: string; revokeAt: Date | null; suspendUntil?: Date | null; rental?: { status: string; activeUntil?: Date | null } | null }) {
   if (key.status === "suspended" && (!key.suspendUntil || key.suspendUntil.getTime() > Date.now())) {
     throw new UnauthorizedException({ error: "key_suspended", message: "API key is temporarily suspended" });
   }
@@ -71,5 +71,9 @@ export function assertActiveKey(key: { status: string; revokeAt: Date | null; su
   }
   if (key.rental && key.rental.status !== "ACTIVE") {
     throw new ForbiddenException({ error: "rental_inactive", message: "API rental is not active" });
+  }
+  // The paid period is over: renew the plan to keep using the same key.
+  if (key.rental?.activeUntil && key.rental.activeUntil.getTime() <= Date.now()) {
+    throw new ForbiddenException({ error: "rental_expired", message: "API rental has expired; renew it in Đơn thuê API" });
   }
 }

@@ -20,7 +20,7 @@ export default function DashboardCreateShowPage() {
             <Mini icon={Globe2} label="Public URL" value="/e/slug" />
             <Mini icon={TicketCheck} label="QR ticket" value="JWT" />
             <Mini icon={WalletCards} label="Payout" value="95%" />
-            <Mini icon={ScanLine} label="Gate" value="Offline" />
+            <Mini icon={ScanLine} label="Gate" value="Mạng LAN" />
           </div>
         </div>
       </section>
@@ -49,7 +49,7 @@ export default function DashboardCreateShowPage() {
             <div className="mt-4 grid gap-3 text-sm text-zinc-600">
               <p className="rounded-lg border border-zinc-200 p-3"><b className="text-zinc-900">Public link</b><br />Gửi link /e/[slug] cho khách mua vé.</p>
               <p className="rounded-lg border border-zinc-200 p-3"><b className="text-zinc-900">Iframe</b><br />Nhúng form bán vé vào landing có sẵn.</p>
-              <p className="rounded-lg border border-zinc-200 p-3"><b className="text-zinc-900">Gate app</b><br />Dùng scanner offline JWT khi mất mạng.</p>
+              <p className="rounded-lg border border-zinc-200 p-3"><b className="text-zinc-900">Gate app</b><br />Cổng ESP32 quét qua Laptop Gateway trong mạng LAN, mất Internet vẫn soát vé.</p>
             </div>
           </section>
         </aside>
@@ -63,7 +63,7 @@ export default function DashboardCreateShowPage() {
             [CalendarPlus, "Tạo show", "Nhập nội dung, giá vé và số lượng."],
             [Palette, "Trang trí", "Chọn màu chủ đạo và banner show."],
             [Radio, "Mở bán", "Khách mua vé qua public URL."],
-            [ScanLine, "Check-in", "Quét QR realtime hoặc offline."]
+            [ScanLine, "Check-in", "Quét QR online hoặc qua mạng LAN."]
           ] satisfies Array<[LucideIcon, string, string]>).map(([Icon, title, desc]) => (
             <article key={String(title)} className="rounded-lg border border-zinc-200 p-4">
               <Icon size={18} className="text-zinc-500" />

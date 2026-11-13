@@ -2,11 +2,12 @@ import { BadRequestException, ConflictException, ForbiddenException, Injectable,
 import { ApiKey, ApiRentalOrder, ExternalQrCode, Prisma } from "@prisma/client";
 import crypto from "crypto";
 import QRCode from "qrcode";
-import { ApiCreateQrDto, ApiVerifyQrDto } from "../api-qr.dto";
+import { ApiCreateQrDto, ApiExtendQrDto, ApiVerifyQrDto } from "../api-qr.dto";
 import { ApiKeyScope } from "../security/api-key.decorator";
 import { AuthService } from "../security/auth.service";
-import { signOfflineQrToken } from "../security/gate-signing";
-import { isOfflineCapable, resolveTenantId } from "../security/tenant";
+import { currentPassStep, DYNAMIC_STEP_SECONDS, signDynamicPassCode, signExternalQr, verifyExternalQrSignature } from "../security/qr-signing";
+import { resolveTenantId } from "../security/tenant";
+import { parseSchedule } from "./access-schedule";
 import { PrismaService } from "./prisma.service";
 import { WebhookDeliveryService } from "./webhook-delivery.service";
 import { SystemSettingsService } from "./system-settings.service";
@@ -18,6 +19,7 @@ type JsonRecord = Record<string, unknown>;
 const DEFAULT_TTL = 60 * 60 * 24 * 30;
 const MAX_TTL = 60 * 60 * 24 * 365;
 const API_PUBLIC_URL = process.env.API_PUBLIC_URL ?? `http://localhost:${process.env.PORT ?? 4000}`;
+const WEB_ORIGIN = (process.env.WEB_ORIGIN ?? "http://localhost:3000").replace(/\/$/, "");
 
 /** Database transactions are the authority for consumption, quota and retries. */
 @Injectable()
@@ -80,6 +82,73 @@ export class QrPlatformService {
     });
   }
 
+  /**
+   * Public Smart Pass view, addressed by the unguessable pass token (no API key: it is opened on the holder's phone).
+   * For a dynamic pass it returns a freshly signed code for the current 30-second step.
+   */
+  async getPass(passToken: string) {
+    if (!/^[A-Za-z0-9_-]{20,64}$/.test(passToken)) throw new NotFoundException({ error: "pass_not_found", message: "Pass not found" });
+    const qr = await this.prisma.externalQrCode.findUnique({ where: { passToken }, include: { apiKey: true } });
+    if (!qr) throw new NotFoundException({ error: "pass_not_found", message: "Pass not found" });
+    const now = Date.now();
+    const rental = qr.apiKey.rentalId ? await this.prisma.apiRentalOrder.findUnique({ where: { id: qr.apiKey.rentalId }, select: { activeUntil: true } }) : null;
+    const paused = Boolean(rental?.activeUntil && rental.activeUntil.getTime() <= now);
+    const status = paused ? "paused" : qr.revokedAt ? "revoked" : qr.expiresAt.getTime() <= now ? "expired" : qr.useCount >= qr.maxUses ? "used" : qr.notBefore && qr.notBefore.getTime() > now ? "scheduled" : "active";
+    let code: { value: string; step: number; period: number; expires_in: number } | null = null;
+    if (status === "active" || status === "scheduled") {
+      if (qr.isDynamic) {
+        const step = currentPassStep(now);
+        const value = await signDynamicPassCode(this.prisma, resolveTenantId({ rentalId: qr.apiKey.rentalId, userId: qr.userId }), { jti: qr.jti, isTest: qr.isTest }, step);
+        code = { value, step, period: DYNAMIC_STEP_SECONDS, expires_in: (step + 1) * DYNAMIC_STEP_SECONDS - Math.floor(now / 1000) };
+      } else {
+        code = { value: qr.qrJwt, step: 0, period: 0, expires_in: 0 };
+      }
+    }
+    const metadata = qr.metadata && typeof qr.metadata === "object" && !Array.isArray(qr.metadata) ? qr.metadata as JsonRecord : {};
+    return {
+      holder: { name: qr.holderName, photo_url: qr.holderPhotoUrl },
+      title: typeof metadata.pass_title === "string" ? metadata.pass_title : qr.resourceType,
+      resource: { type: qr.resourceType, id: qr.resourceId },
+      dynamic: qr.isDynamic, is_test: qr.isTest, status,
+      use_count: qr.useCount, max_uses: qr.maxUses, remaining_uses: Math.max(0, qr.maxUses - qr.useCount),
+      not_before: qr.notBefore?.toISOString() ?? null, expires_at: qr.expiresAt.toISOString(),
+      valid_for_seconds: qr.validForSeconds, first_used_at: qr.firstUsedAt?.toISOString() ?? null,
+      code, server_time: new Date(now).toISOString()
+    };
+  }
+
+  /**
+   * Renews a pass in place (monthly membership, extended booking): same id, pass_url and QR,
+   * so the holder keeps the link on their home screen. The database expiry is authoritative at verify time.
+   */
+  async extend(id: string, dto: ApiExtendQrDto, raw?: string, idempotencyKey?: string) {
+    const key = await this.requireKey(raw, "qr:create");
+    if (!dto.extend_seconds && !dto.expires_at && !dto.add_uses) {
+      throw new BadRequestException({ error: "nothing_to_extend", message: "Send extend_seconds, expires_at or add_uses" });
+    }
+    return this.transaction(key, "qr.extend", { id, ...dto }, idempotencyKey, async (tx, current) => {
+      await tx.$executeRaw`SELECT id FROM external_qr_codes WHERE id = ${id} FOR UPDATE`;
+      const qr = await tx.externalQrCode.findUnique({ where: { id }, include: { apiKey: true } });
+      if (!qr || !this.owns(current, qr)) throw new NotFoundException({ error: "qr_not_found", message: "QR code not found" });
+      if (qr.revokedAt) throw new ConflictException({ error: "qr_revoked", message: "A revoked QR code cannot be extended" });
+      const now = Date.now();
+      let expiresAt = qr.expiresAt;
+      if (dto.expires_at) expiresAt = new Date(dto.expires_at);
+      else if (dto.extend_seconds) expiresAt = new Date(Math.max(now, qr.expiresAt.getTime()) + dto.extend_seconds * 1000);
+      if (expiresAt.getTime() <= now) throw new BadRequestException({ error: "invalid_expiry", message: "The new expiry must be in the future" });
+      if (expiresAt.getTime() > now + MAX_TTL * 1000) throw new BadRequestException({ error: "invalid_expiry", message: "Expiry can be at most 365 days from now" });
+      const maxUses = qr.maxUses + (dto.add_uses ?? 0);
+      const updated = await tx.externalQrCode.update({
+        where: { id },
+        // A renewed time-boxed pass ("2 hours from arrival") starts a fresh window at its next entry.
+        data: { expiresAt, maxUses, isUsed: qr.useCount >= maxUses, ...(qr.validForSeconds ? { firstUsedAt: null } : {}), expiryNotifiedAt: null }
+      });
+      const result = await this.serializeQr(updated, resolveTenantId(current));
+      if (current.rentalId) await this.webhooks.enqueue(tx, current.rentalId, "qr.extended", result, `qr.extended:${id}:${expiresAt.getTime()}:${maxUses}`);
+      return result;
+    });
+  }
+
   async revoke(id: string, raw?: string, idempotencyKey?: string) {
     const key = await this.requireKey(raw, "qr:create");
     if (!this.auth.apiKeyHasScope(key.scopes, "qr:read")) throw new ForbiddenException({ error: "forbidden_scope", message: "API key does not have 'qr:read' permission" });
@@ -129,10 +198,18 @@ export class QrPlatformService {
       if (Array.isArray(qr.allowedGateIds) && qr.allowedGateIds.length && !qr.allowedGateIds.includes(dto.gate_id)) {
         return this.deny(tx, current, qr, dto, "gate_not_allowed", "QR code is not allowed at this gate", meta);
       }
+      if (qr.isDynamic) return this.deny(tx, current, qr, dto, "dynamic_pass_required", "Dynamic pass: scan the live code on the pass page", meta);
       // The database controls revocation and use count; multi-use QR tokens do not rely on a Redis session.
       try {
-        const decoded = await this.auth.verifyQrJwt<{ jti: string; type?: string }>(qr.qrJwt);
-        if (decoded.jti !== qr.jti || decoded.type !== "external_qr") throw new Error("Invalid token claims");
+        if (qr.qrJwt.split(".").length === 2) {
+          // Ed25519-signed code (current format).
+          const claims = await verifyExternalQrSignature(this.prisma, qr.qrJwt);
+          if (!claims || claims.tid !== qr.jti) throw new Error("Invalid token claims");
+        } else {
+          // Older HS256 codes created before the Ed25519 switch stay valid until they expire.
+          const decoded = await this.auth.verifyQrJwt<{ jti: string; type?: string }>(qr.qrJwt);
+          if (decoded.jti !== qr.jti || decoded.type !== "external_qr") throw new Error("Invalid token claims");
+        }
       } catch {
         return this.deny(tx, current, qr, dto, "invalid_qr", "Invalid QR signature", meta);
       }
@@ -166,6 +243,12 @@ export class QrPlatformService {
     }
     if (Buffer.byteLength(JSON.stringify(dto.payload ?? {}), "utf8") > 65536) {
       throw new BadRequestException({ error: "payload_too_large", message: "payload must not exceed 64 KiB" });
+    }
+    if (dto.zones?.some((zone) => !/^[a-z0-9][a-z0-9_-]{0,63}$/.test(zone))) {
+      throw new BadRequestException({ error: "invalid_zones", message: "zones must be zone keys (lowercase letters, digits, - or _)" });
+    }
+    try { parseSchedule(dto.schedule); } catch (error) {
+      throw new BadRequestException({ error: "invalid_schedule", message: (error as Error).message });
     }
     if (dto.not_before && (!Number.isFinite(Date.parse(dto.not_before)) || Date.parse(dto.not_before) >= Date.now() + Math.min(dto.ttl_seconds ?? DEFAULT_TTL, MAX_TTL) * 1000)) {
       throw new BadRequestException({ error: "invalid_activation_time", message: "not_before must be a valid date before the QR expiration" });
@@ -286,11 +369,11 @@ export class QrPlatformService {
   private async createOne(tx: Prisma.TransactionClient, key: IntegrationKey, dto: ApiCreateQrDto) {
     const ttl = Math.min(Math.max(dto.ttl_seconds ?? DEFAULT_TTL, 60), MAX_TTL);
     const jti = crypto.randomBytes(18).toString("hex");
-    const token = await this.auth.signQrJwt({
-      sub: `external:${dto.resource_type}:${dto.resource_id}`, type: "external_qr", owner_id: key.userId,
-      resource_type: dto.resource_type, resource_id: dto.resource_id, customer_ref: dto.customer_ref,
-      is_test: key.isTest, jti
-    }, ttl);
+    const expiresAt = new Date(Date.now() + ttl * 1000);
+    // Ed25519 with the tenant's own key: anyone holding the public key (server, LAN gateway) can check it, nobody but the QR service can mint it.
+    const token = await signExternalQr(this.prisma, resolveTenantId(key), {
+      jti, expiresAt, notBefore: dto.not_before ? new Date(dto.not_before) : null, isTest: key.isTest
+    });
     const qr = await tx.externalQrCode.create({
       data: {
         userId: key.userId, apiKeyId: key.id, jti, code: `SQR-${crypto.randomBytes(8).toString("hex").toUpperCase()}`,
@@ -298,7 +381,10 @@ export class QrPlatformService {
         payload: dto.payload ? this.json(dto.payload) : Prisma.JsonNull,
         metadata: dto.metadata ? this.json(dto.metadata) : Prisma.JsonNull,
         isTest: key.isTest, maxUses: dto.max_uses ?? 1, allowedGateIds: Array.from(new Set(dto.allowed_gate_ids ?? [])),
-        notBefore: dto.not_before ? new Date(dto.not_before) : null, expiresAt: new Date(Date.now() + ttl * 1000)
+        notBefore: dto.not_before ? new Date(dto.not_before) : null, expiresAt,
+        holderName: dto.holder_name?.trim() || null, holderPhotoUrl: dto.holder_photo_url?.trim() || null,
+        isDynamic: Boolean(dto.dynamic), passToken: crypto.randomBytes(24).toString("base64url"),
+        zoneKeys: Array.from(new Set(dto.zones ?? [])), validForSeconds: dto.valid_for_seconds ?? null, schedule: dto.schedule ? this.json(parseSchedule(dto.schedule)) : Prisma.JsonNull
       }
     });
     const cost = !key.isTest && key.rental?.billingMode === "payg" ? key.rental.createUnitPrice : 0;
@@ -308,18 +394,21 @@ export class QrPlatformService {
     return result;
   }
 
-  private async serializeQr(qr: ExternalQrCode, tenantId: string) {
-    const offlineCapable = await isOfflineCapable(this.prisma, tenantId);
-    const qrOfflineJwt = offlineCapable ? await signOfflineQrToken(this.prisma, qr, tenantId) : undefined;
+  private async serializeQr(qr: ExternalQrCode, _tenantId: string) {
+    const format = qr.qrJwt.split(".").length === 2 ? "ed25519" : "jwt";
     return {
-      id: qr.id, type: "external_qr", qr_jwt: qr.qrJwt, ticket_code: qr.code,
-      ...(qrOfflineJwt ? { qr_offline_jwt: qrOfflineJwt } : {}),
-      qr: { value: qr.qrJwt, format: "jwt", code: qr.code, image_url: `${API_PUBLIC_URL}/api/v1/qr-codes/${qr.id}/svg` },
+      id: qr.id, type: "external_qr", qr_jwt: qr.qrJwt, ticket_code: qr.code, signature: format,
+      qr: { value: qr.qrJwt, format, code: qr.code, image_url: `${API_PUBLIC_URL}/api/v1/qr-codes/${qr.id}/svg` },
       resource: { type: qr.resourceType, id: qr.resourceId, customer_ref: qr.customerRef },
       payload: qr.payload, metadata: qr.metadata, is_test: qr.isTest,
       max_uses: qr.maxUses, use_count: qr.useCount, remaining_uses: Math.max(0, qr.maxUses - qr.useCount),
       allowed_gate_ids: qr.allowedGateIds, not_before: qr.notBefore?.toISOString() ?? null,
       expires_at: qr.expiresAt.toISOString(), revoked_at: qr.revokedAt?.toISOString() ?? null,
+      holder: { name: qr.holderName, photo_url: qr.holderPhotoUrl }, dynamic: qr.isDynamic,
+      zones: qr.zoneKeys, schedule: qr.schedule ?? null,
+      valid_for_seconds: qr.validForSeconds, first_used_at: qr.firstUsedAt?.toISOString() ?? null,
+      // Hosted pass page: send this link to the holder (no app needed; "Add to Home Screen" works).
+      pass_url: qr.passToken ? `${WEB_ORIGIN}/the/${qr.passToken}` : null,
       status: qr.revokedAt ? "revoked" : qr.expiresAt.getTime() <= Date.now() ? "expired" : qr.isUsed ? "used" : qr.notBefore && qr.notBefore.getTime() > Date.now() ? "scheduled" : "active"
     };
   }

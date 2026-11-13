@@ -1,8 +1,26 @@
 import { Body, Controller, Get, Headers, HttpException, Param, Post, Res, ServiceUnavailableException } from "@nestjs/common";
 import { Response } from "express";
-import { ApiBulkCreateQrDto, ApiCreateQrDto } from "../api-qr.dto";
+import { ApiBulkCreateQrDto, ApiCreateQrDto, ApiExtendQrDto } from "../api-qr.dto";
 import { RequireApiKey } from "../security/api-key.decorator";
 import { QrPlatformService } from "../services/qr-platform.service";
+
+/** Public Smart Pass page data (opened on the holder's phone; the pass token is the credential). */
+@Controller("api/v1/passes")
+export class PassesController {
+  @Get(":token")
+  async get(@Param("token") token: string, @Res() res: Response) {
+    const base = process.env.QR_SERVICE_URL ?? "http://localhost:3005";
+    let response: Awaited<ReturnType<typeof fetch>>;
+    try {
+      response = await fetch(`${base}/api/v1/passes/${encodeURIComponent(token)}`, { signal: AbortSignal.timeout(5000) });
+    } catch (error) {
+      throw new ServiceUnavailableException({ error: "qr_service_unavailable", message: "QR service is unavailable" }, { cause: error instanceof Error ? error : undefined });
+    }
+    const payload = await response.json().catch(() => ({ error: "qr_service_error", message: "QR service request failed" }));
+    res.setHeader("Cache-Control", "no-store");
+    return res.status(response.status).json(payload);
+  }
+}
 
 @Controller("api/v1/qr-codes")
 export class QrCodesController {
@@ -24,6 +42,12 @@ export class QrCodesController {
   @RequireApiKey("qr:read")
   get(@Param("id") id: string, @Headers("x-api-key") headerApiKey: string | undefined) {
     return this.forward("GET", `/${encodeURIComponent(id)}`, headerApiKey);
+  }
+
+  @Post(":id/extend")
+  @RequireApiKey("qr:create")
+  extend(@Param("id") id: string, @Body() dto: ApiExtendQrDto, @Headers("x-api-key") apiKey?: string, @Headers("idempotency-key") idempotencyKey?: string) {
+    return this.forward("POST", `/${encodeURIComponent(id)}/extend`, apiKey, dto, idempotencyKey);
   }
 
   @Post(":id/revoke")

@@ -7,7 +7,7 @@ import { ApiRentalsController } from "./api-rentals.controller";
 import { InternalRentalsController } from "./internal-rentals.controller";
 
 @Module({
-  imports: [ConfigModule.forRoot({ isGlobal: true, envFilePath: ["../../api/.env", ".env"] })],
+  imports: [ConfigModule.forRoot({ isGlobal: true, envFilePath: ["../../api/.env", ".env", "../../.env"] })],
   controllers: [ApiRentalsController, InternalRentalsController],
   providers: [PrismaService, RentalQuotaService, RentalQueryService]
 })

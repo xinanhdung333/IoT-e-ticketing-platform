@@ -138,6 +138,22 @@ API hỗ trợ request signing HMAC tùy chọn, IP whitelist, xoay key, metadat
 - Python: [`packages/sdk-python/README.md`](packages/sdk-python/README.md)
 - PHP: [`packages/sdk-php/README.md`](packages/sdk-php/README.md)
 
+## Show tickets and offline gates
+
+Show ticket issuance now uses a per-show Ed25519 key, encrypted private-key storage, admin approval, and signed QR payloads. Assigned gate devices verify online or verify offline in the Node/SQLite app under `apps/gate/`; disconnected duplicate scans are marked when devices sync.
+
+Read the [show ticket security and gate setup guide](docs/SHOW_TICKET_SECURITY.md). After setting `TICKET_MASTER_KEY` and applying migrations, run `npm run seed:show-gate-demo` and `npm run demo:show-gate` for the seven-step API + SQLite demo. `npm run test:security` runs the focused security suites.
+
+### Standalone scanner UI
+
+The camera scanner runs as its own app on port `3100`; the main web app remains on `3000` and the API on `4000`.
+
+```powershell
+npm run dev
+```
+
+Open `http://localhost:3100`. You can also start only the scanner with `npm run dev:scanner`. The old `/dashboard/scan` URL redirects to the standalone scanner. Set `NEXT_PUBLIC_SCANNER_URL` for web links and `SCANNER_ORIGIN` for API CORS outside local development.
+
 ## Tài khoản dữ liệu mẫu
 
 Sau khi chạy seed, tài khoản demo mặc định:

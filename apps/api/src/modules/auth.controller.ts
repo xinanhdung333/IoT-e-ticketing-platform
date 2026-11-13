@@ -3,6 +3,7 @@ import { Request, Response } from "express";
 import { ForgotPasswordDto, LoginDto, RegisterDto, ResetPasswordDto, UpdateProfileDto, VerifyResetTokenDto } from "../dto";
 import { ActivityLogService } from "../services/activity-log.service";
 import { PlatformService } from "../services/platform.service";
+import { Throttle } from "@nestjs/throttler";
 
 @Controller("auth")
 export class AuthController {
@@ -11,6 +12,7 @@ export class AuthController {
   constructor(private readonly platform: PlatformService, private readonly activity: ActivityLogService) {}
 
   @Post("register")
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
   async register(@Body() dto: RegisterDto, @Req() req: Request) {
     const result = await this.platform.register(dto);
     await this.activity.record({ session: { sub: result.user.id, email: result.user.email, role: result.user.role, jti: "" }, action: "REGISTER", targetType: "User", targetId: result.user.id, req });
@@ -18,6 +20,7 @@ export class AuthController {
   }
 
   @Post("login")
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
   async login(@Body() dto: LoginDto, @Req() req: Request) {
     const result = await this.platform.login(dto);
     await this.activity.record({ session: { sub: result.user.id, email: result.user.email, role: result.user.role, jti: "" }, action: "LOGIN", targetType: "User", targetId: result.user.id, req });
@@ -35,6 +38,7 @@ export class AuthController {
   }
 
   @Post("forgot-password")
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
   async forgotPassword(@Body() dto: ForgotPasswordDto, @Req() req: Request) {
     const result = await this.platform.forgotPassword(dto);
     await this.activity.record({ session: { sub: "", email: dto.email, role: "CUSTOMER", jti: "" }, action: "FORGOT_PASSWORD", targetType: "User", targetId: dto.email, req });

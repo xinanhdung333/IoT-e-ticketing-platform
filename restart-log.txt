@@ -1,0 +1,31 @@
+==== Wed 11/11/2026 23:06:49.76 ==== 
+[1/4] stop 
+[2/4] migrate deploy 
+npm notice run smart-qr-platform@1.0.0 db:migrate:deploy
+npm notice run npm run db:migrate:deploy -w @smartqr/database
+npm notice run @smartqr/database@1.0.0 db:migrate:deploy
+npm notice run prisma migrate deploy
+Environment variables loaded from .env
+Prisma schema loaded from prisma\schema.prisma
+Datasource "db": PostgreSQL database "smartqr", schema "public" at "localhost:5432"
+
+34 migrations found in prisma/migrations
+
+
+No pending migrations to apply.
+[3/4] generate 
+npm notice run smart-qr-platform@1.0.0 db:generate
+npm notice run npm run db:generate -w @smartqr/database
+npm notice run @smartqr/database@1.0.0 db:generate
+npm notice run prisma generate
+Environment variables loaded from .env
+Prisma schema loaded from prisma\schema.prisma
+
+✔ Generated Prisma Client (v5.22.0) to .\..\..\node_modules\@prisma\client in 488ms
+
+Start by importing your Prisma Client (See: https://pris.ly/d/importing-client)
+
+Help us improve the Prisma ORM for everyone. Share your feedback in a short 2-min survey: https://pris.ly/orm/survey/release-5-22
+
+[4/4] start 
+DONE 

@@ -8,7 +8,7 @@ import { money } from "@/lib/api";
 
 const plans = [
   { id: "mini", name: "SP-01 Mini", price: 690000, deposit: 2000000, description: "Phù hợp lớp học, phòng gym và sự kiện nhỏ.", features: ["Một cổng quét", "QR realtime", "Hỗ trợ cấu hình từ xa"], tone: "emerald", recommended: false },
-  { id: "pro", name: "SP-02 Pro", price: 1990000, deposit: 5000000, description: "Dành cho cổng lớn với lưu lượng quét liên tục.", features: ["Nhiều cổng quét", "Chế độ offline", "Ưu tiên hỗ trợ 24/7"], tone: "violet", recommended: true },
+  { id: "pro", name: "SP-02 Pro", price: 1990000, deposit: 5000000, description: "Dành cho cổng lớn với lưu lượng quét liên tục.", features: ["Nhiều cổng quét", "Soát vé qua mạng LAN khi mất Internet", "Ưu tiên hỗ trợ 24/7"], tone: "violet", recommended: true },
   { id: "show", name: "White-label Show", price: 199000, deposit: 0, description: "Landing bán vé riêng, QR ticket và payout 95%.", features: ["Trang public riêng", "QR ticket JWT", "Dashboard realtime"], tone: "amber", recommended: false }
 ] as const;
 

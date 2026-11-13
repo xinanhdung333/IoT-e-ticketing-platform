@@ -10,4 +10,9 @@ export class TicketsController {
   async verify(@Body() dto: ApiVerifyQrDto, @Headers("x-api-key") apiKey?: string) {
     return this.ticketVerification.verify(dto, apiKey);
   }
+
+  @Post("verify-device")
+  async verifyDevice(@Body() dto: ApiVerifyQrDto, @Headers("x-gate-token") gateToken?: string) {
+    return this.ticketVerification.verifyDevice(dto, gateToken);
+  }
 }

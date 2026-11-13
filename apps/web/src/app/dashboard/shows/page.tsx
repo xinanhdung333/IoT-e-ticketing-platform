@@ -403,22 +403,16 @@ function TicketQrCards({ order }: { order: DashboardTicketOrder }) {
             <b className="text-sm">Vé #{index + 1}</b>
             <span className="rounded-lg bg-zinc-100 px-2 py-1 text-xs font-medium">{ticketItem.isUsed ? "Đã dùng" : "Còn hiệu lực"}</span>
           </div>
-          {(ticketItem.qrOfflineJwt || ticketItem.qrJwt) && <div className="mt-4 flex justify-center rounded-lg bg-white p-3">
-            <QRCodeSVG value={ticketItem.qrOfflineJwt ?? ticketItem.qrJwt ?? ""} size={128} level="H" includeMargin />
+          {ticketItem.qrJwt && <div className="mt-4 flex justify-center rounded-lg bg-white p-3">
+            <QRCodeSVG value={ticketItem.qrJwt} size={128} level="H" includeMargin />
           </div>}
           {ticketItem.qrJwt && <>
             <p className="mt-3 line-clamp-2 break-all text-xs text-zinc-500">{ticketItem.qrJwt}</p>
             <button className="btn btn-secondary mt-3 w-full text-xs" onClick={() => ticketItem.qrJwt && void navigator.clipboard.writeText(ticketItem.qrJwt)}>
               <Copy size={14} />
-              Copy online code
+              Copy mã vé
             </button>
           </>}
-          {ticketItem.qrOfflineJwt && (
-            <button className="btn btn-secondary mt-2 w-full text-xs" onClick={() => void navigator.clipboard.writeText(ticketItem.qrOfflineJwt!)}>
-              <Copy size={14} />
-              Copy offline JWT
-            </button>
-          )}
         </div>
       ))}
       {order.status !== "PAID" && <p className="text-sm text-zinc-600">Đơn chưa paid nên chưa có QR.</p>}

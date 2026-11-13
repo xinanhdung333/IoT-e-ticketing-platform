@@ -1,9 +1,39 @@
 import { Calendar, MapPin } from "lucide-react";
 import { BuyForm } from "./buy-form";
-import { api, money, Show } from "@/lib/api";
+import { api, money, NetworkError, Show } from "@/lib/api";
 
 export default async function EventPage({ params }: { params: { slug: string } }) {
-  const show = await api<Show>(`/e/${params.slug}`);
+  let show: Show;
+  try {
+    show = await api<Show>(`/e/${params.slug}`);
+  } catch (error) {
+    if (error instanceof Error && error.message === "Show is awaiting approval") {
+      return (
+        <main className="shell flex min-h-[70vh] items-center justify-center px-4 py-16">
+          <section className="w-full max-w-lg rounded-xl border border-zinc-200 bg-white p-8 text-center shadow-sm">
+            <span className="mx-auto flex size-12 items-center justify-center rounded-full bg-amber-50 text-amber-700">
+              <Calendar size={22} />
+            </span>
+            <h1 className="mt-5 text-2xl font-semibold tracking-tight text-zinc-900">Show đang chờ duyệt</h1>
+            <p className="mt-3 text-sm leading-6 text-zinc-600">
+              Trang bán vé sẽ hiển thị sau khi quản trị viên phê duyệt show. Vui lòng quay lại sau.
+            </p>
+          </section>
+        </main>
+      );
+    }
+    if (error instanceof NetworkError) {
+      return (
+        <main className="shell flex min-h-[70vh] items-center justify-center px-4 py-16">
+          <section className="w-full max-w-lg rounded-xl border border-zinc-200 bg-white p-8 text-center shadow-sm">
+            <h1 className="text-2xl font-semibold tracking-tight text-zinc-900">Chưa tải được thông tin show</h1>
+            <p className="mt-3 text-sm leading-6 text-zinc-600">Máy chủ hiện chưa phản hồi. Vui lòng thử tải lại trang sau ít phút.</p>
+          </section>
+        </main>
+      );
+    }
+    throw error;
+  }
   const percent = Math.round((show.soldTickets / show.totalTickets) * 100);
   const themeColor = /^#[0-9a-f]{6}$/i.test(show.themeColor) ? show.themeColor : "#18181b";
   return (

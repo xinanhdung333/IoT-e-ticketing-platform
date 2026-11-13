@@ -2,7 +2,7 @@ import { MiddlewareConsumer, Module, NestModule } from "@nestjs/common";
 import { ConfigModule } from "@nestjs/config";
 import { APP_GUARD } from "@nestjs/core";
 import { resolve } from "node:path";
-import { ThrottlerModule } from "@nestjs/throttler";
+import { ThrottlerGuard, ThrottlerModule } from "@nestjs/throttler";
 import { ApiKeyGuard } from "../security/api-key.guard";
 import { AuthService } from "../security/auth.service";
 import { PrismaService } from "../services/prisma.service";
@@ -26,7 +26,8 @@ import { RentalsController } from "../modules/rentals.controller";
 import { ApiRentalsController } from "../modules/api-rentals.controller";
 import { ShowsController } from "../modules/shows.controller";
 import { TicketsController } from "../modules/tickets.controller";
-import { QrCodesController } from "../modules/qr-codes.controller";
+import { PassesController, QrCodesController } from "../modules/qr-codes.controller";
+import { AccessProxyController } from "../modules/access.controller";
 import { DashboardController } from "../modules/dashboard.controller";
 import { WebhooksController } from "../modules/webhooks.controller";
 import { AuthController } from "../modules/auth.controller";
@@ -34,6 +35,7 @@ import { AdminController } from "../modules/admin.controller";
 import { CmsController } from "../modules/cms.controller";
 import { DeveloperController } from "../modules/developer.controller";
 import { GatesController } from "../modules/gates.controller";
+import { GateDevicesController } from "../modules/gate-devices.controller";
 import { StatusController } from "../modules/status.controller";
 import { AccountSettingsController } from "../modules/account-settings.controller";
 import { SecurityController } from "../modules/security.controller";
@@ -41,13 +43,19 @@ import { CsrfMiddleware } from "../security/csrf.middleware";
 import { AdminSettingsPaymentsController, DeveloperPaymentsController, PaymentsController } from "../modules/settings-payments.controller";
 import { MailService } from "../services/mail.service";
 import { PlatformService } from "../services/platform.service";
+import { ShowTicketSignerService, Signer } from "../services/show-ticket-signer.service";
+import { GateDeviceService } from "../services/gate-device.service";
 import { PayosMockService } from "../services/payos.mock";
 
 @Module({
   imports: [
     ConfigModule.forRoot({
       isGlobal: true,
-      envFilePath: [resolve(__dirname, "../../.env"), resolve(process.cwd(), ".env")]
+      envFilePath: [
+        resolve(__dirname, "../../.env"),
+        resolve(process.cwd(), ".env"),
+        resolve(__dirname, "../../../../.env")
+      ]
     }),
     ThrottlerModule.forRoot([{ ttl: 1000, limit: 10 }])
   ],
@@ -58,6 +66,8 @@ import { PayosMockService } from "../services/payos.mock";
     ShowsController,
     TicketsController,
     QrCodesController,
+    PassesController,
+    AccessProxyController,
     DashboardController,
     WebhooksController,
     AuthController,
@@ -65,6 +75,7 @@ import { PayosMockService } from "../services/payos.mock";
     CmsController,
     DeveloperController,
     GatesController,
+    GateDevicesController,
     StatusController,
     AccountSettingsController,
     PaymentsController,
@@ -91,7 +102,11 @@ import { PayosMockService } from "../services/payos.mock";
     RealtimeGateway,
     AuthService,
     PlatformService,
+    ShowTicketSignerService,
+    { provide: Signer, useExisting: ShowTicketSignerService },
+    GateDeviceService,
     PayosMockService,
+    { provide: APP_GUARD, useClass: ThrottlerGuard },
     { provide: APP_GUARD, useClass: ApiKeyGuard }
   ]
 })

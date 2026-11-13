@@ -41,7 +41,7 @@ QR online HS256 bat buoc dung API key cua dung show.
 ========================
 
 QR offline khong dung API key. May quet phai dang nhap:
-  http://localhost:3000/dashboard/scan
+  http://localhost:3100
 
 Bat online, cho:
   Public key: Da dong bo

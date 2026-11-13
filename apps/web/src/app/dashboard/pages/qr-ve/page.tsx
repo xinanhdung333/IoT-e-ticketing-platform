@@ -63,8 +63,8 @@ export default function QrVePage() {
 
       <Reveal className="mt-7 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <SummaryCard icon={<Ticket size={17} />} title="Vé Show" value="Tạo sau khi thanh toán" />
-        <SummaryCard icon={<LockKeyhole size={17} />} title="QR online" value="JWT · HS256" />
-        <SummaryCard icon={<KeyRound size={17} />} title="QR offline" value="JWT · RSA RS256" />
+        <SummaryCard icon={<LockKeyhole size={17} />} title="Chữ ký vé" value="Ed25519 · khóa riêng mỗi show" />
+        <SummaryCard icon={<KeyRound size={17} />} title="Cổng LAN" value="Laptop Gateway + SQLite" />
         <SummaryCard icon={<Code2 size={17} />} title="API thuê" value="API key + scopes" />
       </Reveal>
 
@@ -77,7 +77,7 @@ export default function QrVePage() {
             description="QR là hình ảnh để máy quét đọc; bên trong là token hoặc mã tra cứu. API key chỉ cấp quyền gọi API."
           />
           <div className="grid divide-y divide-zinc-200 md:grid-cols-2 md:divide-x md:divide-y-0 xl:grid-cols-4">
-            <MeaningCard icon={<QrCode size={16} />} title="QR JWT" detail="Payload vé/QR được ký. Online dùng QR_JWT_SECRET; offline có thể dùng RSA." />
+            <MeaningCard icon={<QrCode size={16} />} title="QR JWT" detail="Mã in trên vé, ký Ed25519 bằng khóa riêng của Show. Server và Laptop Gateway đều kiểm tra được chữ ký." />
             <MeaningCard icon={<Fingerprint size={16} />} title="jti" detail="ID ngẫu nhiên của từng vé/QR, dùng đối chiếu bản ghi và theo dõi sử dụng." />
             <MeaningCard icon={<BadgeCheck size={16} />} title="ticket_code" detail="Mã tra cứu như SQR-…; không phải secret hay chữ ký." />
             <MeaningCard icon={<KeyRound size={16} />} title="API key" detail="Thông tin xác thực client gửi trong X-API-Key để kiểm tra scope và quota." />
@@ -96,7 +96,7 @@ export default function QrVePage() {
           <ol className="mt-5 grid gap-4">
             <Step number="01" title="Tạo Show" detail="Chủ Show đăng nhập bằng session JWT (JWT_SECRET). Server tạo Show ID và slug công khai." />
             <Step number="02" title="Đặt vé" detail="Khách mua qua trang Show công khai. Server tạo TicketOrder và giữ chỗ; chưa có QR vé." />
-            <Step number="03" title="Thanh toán thành công" detail="Backend sinh jti cho từng vé, tạo JWT HS256 bằng QR_JWT_SECRET và lưu vé vào database." />
+            <Step number="03" title="Thanh toán thành công" detail="Backend sinh mã vé (tid) cho từng vé, ký Ed25519 bằng khóa riêng của Show (khóa bí mật được mã hóa AES-GCM) rồi lưu vé vào database." />
             <Step number="04" title="Hiển thị QR" detail="Giao diện biến token thành hình QR bằng qrcode.react. Thư viện chỉ vẽ hình, không tạo token hoặc chữ ký." />
           </ol>
           <div className="mt-5 flex flex-wrap gap-2">
@@ -109,28 +109,28 @@ export default function QrVePage() {
           <SectionHeading
             icon={<ShieldCheck size={18} />}
             eyebrow="Xác minh"
-            title="Online và offline khác nhau"
-            description="Scanner API key không ký vé; nó chỉ cho phép gọi endpoint xác minh."
+            title="Quét online và quét qua mạng LAN"
+            description="Không thiết bị quét nào giữ khóa ký vé; chúng chỉ kiểm tra chữ ký bằng khóa công khai."
           />
           <div className="mt-5 grid gap-3">
             <ModeCard
               icon={<Wifi size={17} />}
-              title="Online · HS256"
-              badge="QR_JWT_SECRET"
-              description="Scanner gửi QR và API key scope ticket:verify. Server xác minh JWT, đối chiếu vé/Show trong database rồi đánh dấu đã dùng."
+              title="Online · qua API"
+              badge="ticket:verify"
+              description="Máy quét gửi mã vé kèm API key. Server kiểm tra chữ ký Ed25519, đối chiếu vé trong database rồi đánh dấu đã dùng."
             />
             <ModeCard
               icon={<WifiOff size={17} />}
-              title="Offline · RS256"
-              badge="Private key ký · Public key verify"
-              description="Backend ký thêm token offline bằng private RSA key tenant. Scanner dùng public key đã cache để kiểm tra chữ ký và lưu jti đã quét trên thiết bị."
+              title="Mạng LAN · Laptop Gateway"
+              badge="Public key + SQLite"
+              description="Các cổng ESP32 gửi vé tới laptop trong mạng LAN. Laptop giữ bản sao danh sách vé, kiểm tra chữ ký và chặn quét trùng giữa mọi cổng. Mất Internet vẫn soát vé, có mạng lại tự đồng bộ."
             />
           </div>
           <div className="mt-4 rounded-lg border border-zinc-200 bg-zinc-50 p-4 text-sm leading-6 text-zinc-600">
-            <b className="text-zinc-900">Giới hạn offline:</b> scanner demo chỉ
-            chặn quét lặp trên cùng browser/device. Khi mất mạng, nó không nhận
-            được revoke mới; các thiết bị offline riêng không chia sẻ trạng thái
-            đã dùng cho nhau.
+            <b className="text-zinc-900">Lưu ý:</b> các cổng nối cùng một
+            Laptop Gateway chặn quét trùng ngay lập tức. Nếu một Show dùng nhiều
+            laptop, việc chặn trùng giữa các laptop chờ tới lần đồng bộ kế tiếp
+            (khoảng 10–30 giây); server vẫn ghi nhận và báo vé quét trùng.
           </div>
         </section>
       </Reveal>

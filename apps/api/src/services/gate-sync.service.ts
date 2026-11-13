@@ -111,9 +111,10 @@ export class GateSyncService {
       where: {
         jti: event.jti,
         ...this.tenantTicketWhere(key),
+          status: "issued",
         isUsed: false
       },
-      data: { isUsed: true, usedAt: normalizedUsedAt, useCount: { increment: 1 } }
+        data: { status: "used", isUsed: true, usedAt: normalizedUsedAt, useCount: { increment: 1 } }
     });
   }
 

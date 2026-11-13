@@ -4,7 +4,7 @@ import { IotDeveloperClient } from "../dashboard/iot-developer/iot-developer-cli
 
 export const metadata = {
   title: "Quét thử IoT Developer | SmartQR",
-  description: "Công cụ công khai để kiểm tra quét QR và đồng bộ thiết bị IoT SmartQR."
+  description: "Kiểm tra kết nối Laptop Gateway trong mạng LAN và quét thử vé SmartQR."
 };
 
 export default function Page() {
@@ -15,7 +15,7 @@ export default function Page() {
         <div className="mb-8 max-w-2xl">
           <p className="text-sm font-medium text-zinc-500">SmartQR Public Tools</p>
           <h1 className="mt-2 text-3xl font-semibold tracking-tight text-zinc-950">Quét thử IoT Developer</h1>
-          <p className="mt-3 text-zinc-600">Kiểm tra QR, public key và đồng bộ sự kiện thiết bị mà không cần đăng nhập dashboard.</p>
+          <p className="mt-3 text-zinc-600">Kiểm tra Laptop Gateway trong mạng LAN và quét thử vé mà không cần đăng nhập dashboard.</p>
         </div>
         <IotDeveloperClient />
       </main>

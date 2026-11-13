@@ -1,6 +1,6 @@
 import { Body, Controller, Get, Headers, HttpException, Param, Patch, Post, Req, Res, ServiceUnavailableException, UnauthorizedException } from "@nestjs/common";
 import { Request, Response } from "express";
-import { ApiRentalDto, UpdateApiKeyScopesDto } from "../dto";
+import { ApiRentalDto, PayApiRentalDto, RenewApiRentalDto, UpdateApiKeyScopesDto, UpdateApiRentalDto } from "../dto";
 import { AuthService } from "../security/auth.service";
 import { ActivityLogService } from "../services/activity-log.service";
 import { PlatformService } from "../services/platform.service";
@@ -34,7 +34,32 @@ export class ApiRentalsController {
     return result;
   }
 
-  private async forward(method: "GET" | "POST", path: string, userId: string, body?: unknown) {
+  @Patch(":id")
+  async update(@Param("id") id: string, @Body() dto: UpdateApiRentalDto, @Headers("authorization") authorization: string | undefined, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
+    const session = await this.allowCustomerOnly(authorization, res);
+    if (!session) return;
+    const result = await this.forward("PATCH", `/api-rentals/${encodeURIComponent(id)}`, session.sub, dto);
+    await this.activity.record({ session, action: "UPDATE_API_RENTAL", targetType: "ApiRentalOrder", targetId: id, metadata: { fields: Object.keys(dto) }, req });
+    return result;
+  }
+
+  @Post(":id/renew")
+  async renew(@Param("id") id: string, @Body() dto: RenewApiRentalDto, @Headers("authorization") authorization: string | undefined, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
+    const session = await this.allowCustomerOnly(authorization, res);
+    if (!session) return;
+    const result = await this.forward("POST", `/api-rentals/${encodeURIComponent(id)}/renew`, session.sub, dto);
+    await this.activity.record({ session, action: "RENEW_API_RENTAL", targetType: "ApiRentalOrder", targetId: id, metadata: { duration: dto.duration, amount: result?.amount }, req });
+    return result;
+  }
+
+  @Post(":id/pay")
+  async pay(@Param("id") id: string, @Body() dto: PayApiRentalDto, @Headers("authorization") authorization: string | undefined, @Res({ passthrough: true }) res: Response) {
+    const session = await this.allowCustomerOnly(authorization, res);
+    if (!session) return;
+    return this.forward("POST", `/api-rentals/${encodeURIComponent(id)}/pay`, session.sub, dto);
+  }
+
+  private async forward(method: "GET" | "POST" | "PATCH", path: string, userId: string, body?: unknown) {
     const base = process.env.RENTAL_SERVICE_URL ?? "http://localhost:3004";
     try {
       const response = await fetch(`${base}${path}`, {

@@ -16,6 +16,7 @@ import { RedisService } from "./redis.service";
 import { RealtimeGateway } from "./realtime.gateway";
 import { parseCallbackUrl } from "./safe-http";
 import { SystemSettingsService } from "./system-settings.service";
+import { Signer } from "./show-ticket-signer.service";
 
 const INSTALL_FEE = 300000;
 const PLATFORM_FEE_RATE = 0.05;
@@ -37,7 +38,8 @@ export class PlatformService {
     private readonly payos: PayosMockService,
     private readonly settings: SystemSettingsService,
     private readonly keys: ApiKeyIssuanceService,
-    private readonly mail: MailService
+    private readonly mail: MailService,
+    private readonly ticketSigner: Signer
   ) {}
 
   async register(dto: RegisterDto) {
@@ -338,7 +340,7 @@ export class PlatformService {
     return order;
   }
 
-  async createPayosDemoQr(orderId: string, kind: "rental" | "ticket" | "api", stage: "initial" | "remaining") {
+  async createPayosDemoQr(orderId: string, kind: "rental" | "ticket" | "api", stage: "initial" | "remaining" | "renewal") {
     let amount: number;
     if (kind === "rental") {
       const order = await this.prisma.rentalOrder.findUnique({ where: { id: orderId }, select: { type: true, total: true, depositAmount: true, remainingAmount: true } });
@@ -349,9 +351,9 @@ export class PlatformService {
       if (!order) throw new NotFoundException("Payment order not found");
       amount = order.totalAmount;
     } else {
-      const order = await this.prisma.apiRentalOrder.findUnique({ where: { id: orderId }, select: { total: true } });
+      const order = await this.prisma.apiRentalOrder.findUnique({ where: { id: orderId }, select: { total: true, pendingRenewalAmount: true } });
       if (!order) throw new NotFoundException("Payment order not found");
-      amount = order.total;
+      amount = stage === "renewal" ? order.pendingRenewalAmount ?? 0 : order.total;
     }
     if (!Number.isInteger(amount) || amount < 1) throw new BadRequestException("Payment amount is invalid");
 
@@ -373,11 +375,11 @@ export class PlatformService {
     });
   }
 
-  async getPayosDemoInfo(orderId: string, kind: "rental" | "ticket" | "api", stage: "initial" | "remaining") {
+  async getPayosDemoInfo(orderId: string, kind: "rental" | "ticket" | "api", stage: "initial" | "remaining" | "renewal") {
     let amount = 0;
     if (kind === "rental") { const o = await this.prisma.rentalOrder.findUnique({ where: { id: orderId }, select: { type: true, total: true, depositAmount: true, remainingAmount: true } }); if (!o) throw new NotFoundException("Payment order not found"); amount = stage === "remaining" ? o.remainingAmount : o.type === OrderType.RENT ? o.depositAmount : o.total; }
     else if (kind === "ticket") { const o = await this.prisma.ticketOrder.findUnique({ where: { id: orderId }, select: { totalAmount: true } }); if (!o) throw new NotFoundException("Payment order not found"); amount = o.totalAmount; }
-    else { const o = await this.prisma.apiRentalOrder.findUnique({ where: { id: orderId }, select: { total: true } }); if (!o) throw new NotFoundException("Payment order not found"); amount = o.total; }
+    else { const o = await this.prisma.apiRentalOrder.findUnique({ where: { id: orderId }, select: { total: true, pendingRenewalAmount: true } }); if (!o) throw new NotFoundException("Payment order not found"); amount = stage === "renewal" ? o.pendingRenewalAmount ?? 0 : o.total; }
     return { bank_name: process.env.PAYOS_RECEIVER_BANK_NAME?.trim() ?? "", account_number: process.env.PAYOS_RECEIVER_ACCOUNT_NUMBER?.trim() ?? "", account_name: process.env.PAYOS_RECEIVER_ACCOUNT_NAME?.trim() ?? "", amount };
   }
 
@@ -417,7 +419,8 @@ export class PlatformService {
         endAt: dto.end_at ? new Date(dto.end_at) : null,
         ticketPrice: dto.ticket_price,
         totalTickets: dto.total_tickets,
-        payoutAccount: dto.payout_account as Prisma.InputJsonValue
+        payoutAccount: dto.payout_account as Prisma.InputJsonValue,
+        status: "DRAFT"
       }
     });
     try {
@@ -509,6 +512,7 @@ export class PlatformService {
       }
     });
     if (!show) throw new NotFoundException("Show not found");
+    if (show.status === "DRAFT") throw new NotFoundException("Show is awaiting approval");
     await this.redis.set(cacheKey, JSON.stringify(show), 60 * 2);
     return show;
   }
@@ -518,6 +522,7 @@ export class PlatformService {
     const reservation = await this.withTicketReservationLock(slug, () => this.prisma.$transaction(async tx => {
       const show = await tx.show.findUnique({ where: { slug } });
       if (!show) throw new NotFoundException("Show not found");
+      if (show.status !== "ACTIVE") throw new ForbiddenException("Show is not approved for ticket sales");
       await tx.$queryRaw`SELECT id FROM "shows" WHERE id = ${show.id} FOR UPDATE`;
       const now = new Date();
       const expiredOrders = await tx.ticketOrder.findMany({ where: { showId: show.id, status: TicketOrderStatus.PENDING, reservationExpiresAt: { lte: now } }, select: { id: true, quantity: true } });
@@ -690,7 +695,8 @@ export class PlatformService {
     const order = await this.prisma.apiRentalOrder.findUnique({ where: { id: orderId } });
     if (!order || order.status !== RentalStatus.PENDING) return order;
     const result = await this.prisma.$transaction(async tx => {
-      const claimed = await tx.apiRentalOrder.updateMany({ where: { id: orderId, status: RentalStatus.PENDING }, data: { status: RentalStatus.ACTIVE } });
+      // The paid period starts now: duration months from the payment.
+      const claimed = await tx.apiRentalOrder.updateMany({ where: { id: orderId, status: RentalStatus.PENDING }, data: { status: RentalStatus.ACTIVE, activeUntil: addMonths(new Date(), order.duration) } });
       if (!claimed.count) return { claimed: false, paid: await tx.apiRentalOrder.findUnique({ where: { id: orderId } }), issued: null };
       const paid = await tx.apiRentalOrder.findUniqueOrThrow({ where: { id: orderId } });
       const issued = await this.keys.issueKey({
@@ -720,6 +726,25 @@ export class PlatformService {
     });
 
     return { ...result.paid, apiKeyPrefix: result.issued.key.prefix, api_key_once: result.issued.api_key_once };
+  }
+
+  /** Renewal paid: extend the period from its end (or from now if it already lapsed); same rental, same API key. */
+  async markApiRentalRenewed(orderId: string, paidAmount?: number) {
+    const order = await this.prisma.apiRentalOrder.findUnique({ where: { id: orderId } });
+    if (!order || !order.pendingRenewalMonths) return order;
+    // A gateway that reports the charged amount (MoMo) decides the months itself, so an older renewal link
+    // that was paid after the customer picked a different length still grants exactly what was paid.
+    const monthly = order.plan === "business" ? 499000 : 199000;
+    const paidMonths = paidAmount && paidAmount % monthly === 0 ? paidAmount / monthly : null;
+    const months = paidMonths && [1, 3, 12].includes(paidMonths) ? paidMonths : order.pendingRenewalMonths;
+    const from = order.activeUntil && order.activeUntil.getTime() > Date.now() ? order.activeUntil : new Date();
+    // Only the first confirmation applies the renewal (guarded on the pending value).
+    const applied = await this.prisma.apiRentalOrder.updateMany({
+      where: { id: orderId, pendingRenewalMonths: order.pendingRenewalMonths },
+      data: { activeUntil: addMonths(from, months), duration: { increment: months }, total: { increment: monthly * months }, pendingRenewalMonths: null, pendingRenewalAmount: null }
+    });
+    const renewed = await this.prisma.apiRentalOrder.findUnique({ where: { id: orderId } });
+    return applied.count ? { ...renewed, renewed_months: months } : renewed;
   }
 
   async updateApiKeyScopes(id: string, userId: string, dto: UpdateApiKeyScopesDto) {
@@ -806,14 +831,16 @@ export class PlatformService {
     if (!order || order.status === TicketOrderStatus.PAID) return order;
     const tenantId = order.show.ownerId;
     const offlineCapable = await isOfflineCapable(this.prisma, tenantId);
-    const preparedTickets: Array<{ showId: string; ticketOrderId: string; jti: string; qrJwt: string; qrOfflineJwt: string | null }> = [];
+    const preparedTickets: Array<{ showId: string; ticketOrderId: string; jti: string; qrJwt: string; qrOfflineJwt: string | null; kid?: string; nbf?: Date; expiresAt?: Date }> = [];
     for (let i = 0; i < order.quantity; i += 1) {
-      const jti = crypto.randomBytes(18).toString("hex");
+      const legacyJti = crypto.randomBytes(18).toString("hex");
       const showEndAt = order.show.endAt ?? order.show.startAt;
       const expiresAt = new Date(showEndAt.getTime() + 24 * 60 * 60 * 1000);
       const ttlSeconds = Math.max(1, Math.ceil((expiresAt.getTime() - Date.now()) / 1000));
-      const qrJwt = await this.auth.signQrJwt({ sub: `ticket:${order.id}:${i + 1}`, show_id: order.showId, buyer: order.buyerEmail, type: "ticket", jti }, ttlSeconds);
-      const qrOfflineJwt = offlineCapable
+      const signed = await this.ticketSigner.sign(order.showId);
+      const jti = signed?.tid ?? legacyJti;
+      const qrJwt = signed?.token ?? await this.auth.signQrJwt({ sub: `ticket:${order.id}:${i + 1}`, show_id: order.showId, buyer: order.buyerEmail, type: "ticket", jti }, ttlSeconds);
+      const qrOfflineJwt = signed?.token ?? (offlineCapable
         ? await signOfflineQrToken(this.prisma, {
           jti,
           resourceType: "ticket",
@@ -824,8 +851,8 @@ export class PlatformService {
           subjectPrefix: "ticket",
           type: "ticket_offline"
         }, tenantId)
-        : null;
-      preparedTickets.push({ showId: order.showId, ticketOrderId: order.id, jti, qrJwt, qrOfflineJwt });
+        : null);
+      preparedTickets.push({ showId: order.showId, ticketOrderId: order.id, jti, qrJwt, qrOfflineJwt, ...(signed ? { kid: signed.kid, nbf: signed.nbf, expiresAt: signed.exp } : {}) });
     }
     const result = await this.prisma.$transaction(async tx => {
       // Claim the order atomically so duplicate payment webhooks cannot issue tickets twice.
@@ -868,7 +895,8 @@ export class PlatformService {
     return result.order;
   }
 
-  async webhook(orderId: string, kind?: "rental" | "ticket" | "api", stage: "initial" | "remaining" = "initial") {
+  async webhook(orderId: string, kind?: "rental" | "ticket" | "api", stage: "initial" | "remaining" | "renewal" = "initial") {
+    if (stage === "renewal") return this.markApiRentalRenewed(orderId);
     if (kind === "rental") return this.markRentalPaid(orderId, stage);
     if (kind === "ticket") return this.markTicketOrderPaid(orderId);
     if (kind === "api") return this.markApiRentalPaid(orderId);
@@ -962,7 +990,7 @@ export class PlatformService {
     if (await this.redis.get(ticketGateUsedKey)) return { valid: false, reason: "Ticket already used" };
     if (ticket.isUsed) return { valid: false, reason: "Ticket already used" };
     const now = new Date();
-    const marked = await this.prisma.ticket.updateMany({ where: { id: ticket.id, isUsed: false }, data: { isUsed: true, usedAt: now, useCount: { increment: 1 } } });
+    const marked = await this.prisma.ticket.updateMany({ where: { id: ticket.id, status: "issued", isUsed: false }, data: { status: "used", isUsed: true, usedAt: now, useCount: { increment: 1 } } });
     if (!marked.count) return { valid: false, reason: "Ticket already used" };
     await this.redis.set(ticketGateUsedKey, `${dto.gate_id}|${now.toISOString()}`, GATE_USED_TTL_SECONDS);
     await this.redis.del(`jwt:jti:${decoded.jti}`);
@@ -996,7 +1024,7 @@ export class PlatformService {
       return { ...empty, rentals: await this.prisma.rentalOrder.findMany({ where: { userId }, select: { id: true, type: true, status: true, total: true, quantity: true, duration: true, startDate: true, paymentDueAt: true, depositAmount: true, remainingAmount: true, remainingPaidAmount: true, remainingPaymentStatus: true, gateIds: true, createdAt: true, product: { select: { name: true, type: true } } }, orderBy: { createdAt: "desc" } }) };
     }
     if (view === "api-rentals") {
-      return { ...empty, apiRentals: await this.prisma.apiRentalOrder.findMany({ where: { userId }, select: { id: true, appName: true, website: true, plan: true, duration: true, quota: true, scopes: true, total: true, status: true, apiKeyPrefix: true, createdAt: true }, orderBy: { createdAt: "desc" } }) };
+      return { ...empty, apiRentals: await this.prisma.apiRentalOrder.findMany({ where: { userId }, select: { id: true, appName: true, website: true, callbackUrl: true, activeUntil: true, pendingRenewalMonths: true, hardwareGates: true, hardwareUnitPrice: true, shipping: true, plan: true, duration: true, quota: true, scopes: true, total: true, status: true, apiKeyPrefix: true, createdAt: true }, orderBy: { createdAt: "desc" } }) };
     }
     if (view === "tickets") {
       const purchasedTicketOrders = await this.prisma.ticketOrder.findMany({
@@ -1157,4 +1185,15 @@ export class PlatformService {
     }
     return slug;
   }
+}
+
+/** Calendar months (31 Jan + 1 month = 28/29 Feb, not 3 Mar). */
+function addMonths(date: Date, months: number) {
+  const d = new Date(date.getTime());
+  const day = d.getUTCDate();
+  d.setUTCDate(1);
+  d.setUTCMonth(d.getUTCMonth() + months);
+  const last = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate();
+  d.setUTCDate(Math.min(day, last));
+  return d;
 }
