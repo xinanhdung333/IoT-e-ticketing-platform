@@ -49,7 +49,7 @@ async function startApi(demoMode) {
 
 async function paymentLinkCallback(orderId, expires) {
   const kind = "ticket";
-  const signature = crypto.createHmac("sha256", secret).update(`${orderId}.${kind}.${expires}`).digest("hex");
+  const signature = crypto.createHmac("sha256", secret).update(`${orderId}.${kind}.initial.${expires}`).digest("hex");
   const response = await fetch(`${baseUrl}/webhooks/payos-demo`, {
     method: "POST",
     headers: {
@@ -63,7 +63,7 @@ async function paymentLinkCallback(orderId, expires) {
   return { response, data: text ? JSON.parse(text) : undefined, signature };
 }
 
-test("payment-link callbacks require demo mode and reject replay", async t => {
+test("payment-link callbacks require demo mode and safely replay", async t => {
   await prisma.$connect();
   const owner = await prisma.user.create({
     data: {
@@ -82,8 +82,10 @@ test("payment-link callbacks require demo mode and reject replay", async t => {
       themeColor: "#18181b",
       location: "Test",
       startAt: new Date(Date.now() + 86_400_000),
+      endAt: new Date(Date.now() + 90_000_000),
       ticketPrice: 100000,
       totalTickets: 1,
+      reservedTickets: 1,
       payoutAccount: {}
     }
   });
@@ -95,7 +97,8 @@ test("payment-link callbacks require demo mode and reject replay", async t => {
       quantity: 1,
       totalAmount: 100000,
       platformFee: 5000,
-      payoutAmount: 95000
+      payoutAmount: 95000,
+      reservationExpiresAt: new Date(Date.now() + 300_000)
     }
   });
   const expires = Math.floor(Date.now() / 1000) + 300;
@@ -119,6 +122,7 @@ test("payment-link callbacks require demo mode and reject replay", async t => {
   assert.equal((await prisma.ticketOrder.findUniqueOrThrow({ where: { id: order.id } })).status, "PAID");
 
   const replay = await paymentLinkCallback(order.id, expires);
-  assert.equal(replay.response.status, 401, JSON.stringify(replay.data));
-  assert.equal(replay.data.error, "payment_link_replayed");
+  assert.equal(replay.response.status, 201, JSON.stringify(replay.data));
+  assert.equal(replay.data.status, "PAID");
+  assert.equal(replay.data.tickets.length, 1);
 });

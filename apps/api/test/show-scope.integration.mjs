@@ -39,7 +39,7 @@ test("show scanner gate sync stays scoped while rental keys retain full scope", 
   const owner = await prisma.user.create({ data: { email: `scope-${Date.now()}@test.local`, passwordHash: "test", role: "CUSTOMER" } });
   const makeShow = suffix => prisma.show.create({ data: {
     ownerId: owner.id, slug: `scope-${suffix}-${Date.now()}`, name: `Scope ${suffix}`, description: "test",
-    bannerUrl: "", themeColor: "#18181b", location: "test", startAt: new Date(Date.now() + 86_400_000),
+    bannerUrl: "", themeColor: "#18181b", location: "test", startAt: new Date(Date.now() + 86_400_000), endAt: new Date(Date.now() + 90_000_000),
     ticketPrice: 100000, totalTickets: 1, payoutAccount: {}
   } });
   const [showA, showB] = await Promise.all([makeShow("a"), makeShow("b")]);

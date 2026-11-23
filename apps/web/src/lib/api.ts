@@ -52,13 +52,21 @@ export type Show = {
   name: string;
   description: string;
   bannerUrl: string;
+  landingContent?: { ticketModel?: "show" | "promotion" | "free"; promotionDescription?: string; banners?: string[]; heroOverlay?: number; highlights?: Array<{ title: string; description: string }>; lineup?: string; organizer?: string; ctaLabel?: string; heroTagline?: string; experienceTitle?: string; galleryTitle?: string; ticketSectionTitle?: string; ticketTiers?: Array<{ id: string; name: string; price: number; originalPrice?: number; effectivePrice?: number; badge?: string; benefits?: string[] }> } | null;
   themeColor: string;
   location: string;
   startAt: string;
+  endAt?: string;
+  saleStartAt?: string | null;
+  saleEndAt?: string | null;
+  promoStartAt?: string | null;
+  promoEndAt?: string | null;
   ticketPrice: number;
   totalTickets: number;
   soldTickets: number;
 };
+
+export type PublicShow = Omit<Show, "id">;
 
 export type StaticPage = {
   id: string;

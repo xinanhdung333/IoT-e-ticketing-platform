@@ -20,6 +20,10 @@ export class HttpExceptionFilter implements ExceptionFilter {
     host.switchToHttp().getRequest().apiError = body && typeof body === "object" && "error" in body ? String(body.error) : normalizeErrorName(status);
     if (!isHttpException) console.error("Unhandled API exception", exception);
 
+    if (body && typeof body === "object" && "errors" in body && Array.isArray((body as { errors: unknown }).errors)) {
+      return response.status(status).json({ errors: (body as { errors: unknown }).errors });
+    }
+
     if (body && typeof body === "object" && "error" in body && "message" in body) {
       return response.status(status).json({
         error: /^[a-z][a-z0-9_]*$/.test(String((body as { error: unknown }).error)) ? String((body as { error: unknown }).error) : normalizeErrorName(status),

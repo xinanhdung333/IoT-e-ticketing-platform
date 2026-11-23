@@ -1,4 +1,4 @@
-import { Body, Controller, Headers, Post } from "@nestjs/common";
+import { Body, Controller, Headers, Post, UnauthorizedException } from "@nestjs/common";
 import { ApiVerifyQrDto } from "../dto";
 import { TicketVerificationService } from "../services/ticket-verification.service";
 
@@ -7,7 +7,11 @@ export class TicketsController {
   constructor(private readonly ticketVerification: TicketVerificationService) {}
 
   @Post("verify")
-  async verify(@Body() dto: ApiVerifyQrDto, @Headers("x-api-key") apiKey?: string) {
+  async verify(@Body() dto: ApiVerifyQrDto, @Headers("x-api-key") apiKey?: string, @Headers("x-internal-scan-secret") internalSecret?: string) {
+    if (process.env.SCANNER_INTERNAL_SECRET && internalSecret === process.env.SCANNER_INTERNAL_SECRET) {
+      return this.ticketVerification.verifyInternalShowTicket(dto);
+    }
+    if (internalSecret) throw new UnauthorizedException("Invalid internal scanner credential");
     return this.ticketVerification.verify(dto, apiKey);
   }
 

@@ -45,7 +45,12 @@ import { MailService } from "../services/mail.service";
 import { PlatformService } from "../services/platform.service";
 import { ShowTicketSignerService, Signer } from "../services/show-ticket-signer.service";
 import { GateDeviceService } from "../services/gate-device.service";
+import { ShowScanService } from "../services/show-scan.service";
+import { ShowScansController } from "../modules/show-scans.controller";
+import { OwnerGatesController } from "../modules/owner-gates.controller";
 import { PayosMockService } from "../services/payos.mock";
+import { VouchersController } from "./vouchers.controller";
+import { VoucherService } from "../services/voucher.service";
 
 @Module({
   imports: [
@@ -76,12 +81,15 @@ import { PayosMockService } from "../services/payos.mock";
     DeveloperController,
     GatesController,
     GateDevicesController,
+    ShowScansController,
+    OwnerGatesController,
     StatusController,
     AccountSettingsController,
     PaymentsController,
     DeveloperPaymentsController,
     AdminSettingsPaymentsController
-    ,SecurityController
+    ,SecurityController,
+    VouchersController
   ],
   providers: [
     PrismaService,
@@ -105,6 +113,8 @@ import { PayosMockService } from "../services/payos.mock";
     ShowTicketSignerService,
     { provide: Signer, useExisting: ShowTicketSignerService },
     GateDeviceService,
+    ShowScanService,
+    VoucherService,
     PayosMockService,
     { provide: APP_GUARD, useClass: ThrottlerGuard },
     { provide: APP_GUARD, useClass: ApiKeyGuard }

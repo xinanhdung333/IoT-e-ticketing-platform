@@ -19,7 +19,7 @@ function makeFixture() {
   const audits = new Map();
   const gateEvents = [];
   const scanLogs = [];
-  const ticket = { id: "ticket-1", isUsed: false };
+  const ticket = { id: "ticket-1", isUsed: false, status: "issued", show: { status: "ACTIVE", endAt: new Date(Date.now() + 86_400_000) } };
   const prisma = {
     gateDevice: {
       findUnique: async ({ where }) => devices.find(device => device.tokenHash === where.tokenHash) ?? null,
@@ -42,7 +42,7 @@ function makeFixture() {
     },
     ticketScanLog: { findMany: async () => [], create: async ({ data }) => { scanLogs.push(data); return data; } }
   };
-  return { service: new GateDeviceService(prisma), showId, tid, qr, audits, gateEvents, scanLogs, devices };
+  return { service: new GateDeviceService(prisma), showId, tid, qr, audits, gateEvents, scanLogs, devices, ticket };
 }
 
 test("offline sync verifies signatures, deduplicates retries, and flags two-gate conflicts", async () => {
@@ -72,4 +72,53 @@ test("revoked gate credentials cannot sync scan data", async () => {
   const f = makeFixture();
   f.devices[0].status = "REVOKED";
   await assert.rejects(() => f.service.sync("token-a", "gate-a", []), /revoked or invalid/);
+});
+
+test("offline sync rejects ended shows and revoked tickets", async () => {
+  const ended = makeFixture();
+  ended.ticket.show.endAt = new Date(Date.now() - 1);
+  const event = { event_id: crypto.randomUUID(), tid: ended.tid, qr_token: ended.qr, used_at: new Date().toISOString(), result: "ACCEPTED" };
+  const afterEnd = await ended.service.sync("token-a", "gate-a", [event]);
+  assert.deepEqual(afterEnd.rejected, [{ tid: ended.tid, reason: "show_ended_or_ticket_inactive" }]);
+
+  const revoked = makeFixture();
+  revoked.ticket.status = "revoked";
+  const revokedResult = await revoked.service.sync("token-a", "gate-a", [{ ...event, event_id: crypto.randomUUID(), tid: revoked.tid, qr_token: revoked.qr }]);
+  assert.deepEqual(revokedResult.rejected, [{ tid: revoked.tid, reason: "show_ended_or_ticket_inactive" }]);
+});
+
+test("paired device requests require Ed25519 signatures and reject replay", async () => {
+  const keys = crypto.generateKeyPairSync("ed25519");
+  const token = "paired-gate-token";
+  const device = {
+    id: "paired-device", showId: "show-paired", gateId: "gate-a", status: "ACTIVE",
+    tokenHash: crypto.createHash("sha256").update(token).digest("hex"),
+    publicKey: keys.publicKey.export({ type: "spki", format: "pem" }).toString(),
+    challengeNonce: "nonce-1", challengeExpiresAt: new Date(Date.now() + 60_000), lastCounter: 0n,
+    pairingExpiresAt: new Date(Date.now() + 86_400_000), lastHeartbeatAt: null
+  };
+  const prisma = { gateDevice: {
+    findUnique: async ({ where }) => where.tokenHash === device.tokenHash ? device : null,
+    updateMany: async ({ where, data }) => {
+      if (device.status !== where.status || device.challengeNonce !== where.challengeNonce || device.lastCounter >= where.lastCounter.lt) return { count: 0 };
+      device.lastCounter = data.lastCounter; return { count: 1 };
+    },
+    update: async ({ data }) => Object.assign(device, data)
+  } };
+  const { GateDeviceService } = require("../dist/services/gate-device.service.js");
+  const service = new GateDeviceService(prisma);
+  const body = { device_time: new Date().toISOString(), mode: "online" };
+  const bodyHash = crypto.createHash("sha256").update(JSON.stringify(body)).digest("hex");
+  const canonical = ["POST", "/api/v1/gates/devices/gate-a/heartbeat", "1", "nonce-1", bodyHash].join("\n");
+  const signature = crypto.sign(null, Buffer.from(canonical), keys.privateKey).toString("base64url");
+  const proof = { rawToken: token, gateId: "gate-a", method: "POST", path: "/api/v1/gates/devices/gate-a/heartbeat", body, signature, counter: "1", nonce: "nonce-1" };
+  await service.verifyDeviceRequest(proof);
+  await assert.rejects(() => service.verifyDeviceRequest(proof), /replayed or counter is stale/);
+  device.challengeExpiresAt = new Date(Date.now() - 1);
+  const renewalCanonical = ["POST", proof.path, "2", "nonce-1", bodyHash].join("\n");
+  await service.verifyDeviceRequest({ ...proof, counter: "2", signature: crypto.sign(null, Buffer.from(renewalCanonical), keys.privateKey).toString("base64url") });
+  const renewed = await service.heartbeat(token, "gate-a", body);
+  assert.ok(renewed.device_nonce);
+  assert.equal(renewed.device_nonce, "nonce-1");
+  assert.ok(device.challengeExpiresAt > new Date());
 });

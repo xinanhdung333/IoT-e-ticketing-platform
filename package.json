@@ -21,6 +21,7 @@
     "db:seed": "npm run db:seed -w @smartqr/database",
     "db:setup": "npm run db:generate && npm run db:migrate && npm run db:seed",
     "test:gate": "npm test -w @smartqr/local-gate",
+    "test:event-time": "node --test apps/api/test/event-time-validation.unit.mjs",
     "test:ticket-security": "npm run test:security -w @smartqr/ticket-service",
     "test:security": "npm run build -w @smartqr/api && npm run build -w @smartqr/ticket-service && node --test apps/api/test/show-ticket-signing.unit.mjs apps/api/test/gate-device-sync.unit.mjs apps/ticket-service/test/ed25519-verification.test.mjs && npm run test:gate",
     "seed:show-gate-demo": "node --env-file=.env apps/gate/seed-demo.mjs",

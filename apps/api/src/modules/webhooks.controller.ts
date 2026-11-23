@@ -12,6 +12,35 @@ function withoutSecrets<T>(order: T): T {
   return rest as T;
 }
 
+function publicTicketOrder(order: unknown) {
+  if (!order || typeof order !== "object") return order;
+  const value = order as Record<string, unknown>;
+  const show = value.show && typeof value.show === "object" ? value.show as Record<string, unknown> : null;
+  const tickets = Array.isArray(value.tickets) ? value.tickets : [];
+  return {
+    id: value.id,
+    status: value.status,
+    quantity: value.quantity,
+    totalAmount: value.totalAmount,
+    ticketTier: value.ticketTier,
+    buyerName: value.buyerName,
+    createdAt: value.createdAt,
+    show: show ? { name: show.name, location: show.location, startAt: show.startAt } : undefined,
+    tickets: tickets.map((item) => {
+      const ticket = item && typeof item === "object" ? item as Record<string, unknown> : {};
+      return {
+      id: ticket.id,
+      qrJwt: ticket.qrJwt,
+      isUsed: ticket.isUsed
+      };
+    })
+  };
+}
+
+function isTicketOrder(order: unknown): boolean {
+  return Boolean(order && typeof order === "object" && "ticketTier" in order && "tickets" in order);
+}
+
 @Controller("webhooks")
 export class WebhooksController {
   constructor(private readonly platform: PlatformService, private readonly redis: RedisService) {}
@@ -36,6 +65,12 @@ export class WebhooksController {
 
   @Get("payos-demo/info")
   async paymentInfo(@Query("order_id") orderId: string, @Query("kind") kind: "rental" | "ticket" | "api", @Query("payment_stage") stage: "initial" | "remaining" | "renewal" = "initial", @Query("expires") expires: string, @Query("signature") signature: string) {
+    if (kind === "ticket") {
+      const order = await this.platform.getTicketOrderAccess(orderId, expires, signature);
+      if (order) return { order: publicTicketOrder(order) };
+      await this.verifyPaymentLink(orderId, kind, stage, expires, signature, false);
+      return this.platform.getPayosDemoInfo(orderId, kind, stage);
+    }
     await this.verifyPaymentLink(orderId, kind, stage, expires, signature, false);
     return this.platform.getPayosDemoInfo(orderId, kind, stage);
   }
@@ -43,11 +78,15 @@ export class WebhooksController {
   @Post("payos-demo")
   async webhook(@Body() dto: PayosWebhookDto, @Headers("x-payos-timestamp") timestamp?: string, @Headers("x-payos-nonce") nonce?: string, @Headers("x-payos-signature") signature?: string, @Headers("x-payment-expires") paymentExpires?: string, @Headers("x-payment-signature") paymentSignature?: string, @Req() req?: Request & { rawBody?: Buffer }) {
     if (paymentExpires && paymentSignature) {
-      await this.verifyPaymentLink(dto.order_id, dto.kind, dto.payment_stage, paymentExpires, paymentSignature);
+      // A signed demo checkout URL is also the buyer's recovery link. Replays are safe here:
+      // markTicketOrderPaid atomically claims PENDING orders and returns existing tickets on repeat.
+      await this.verifyPaymentLink(dto.order_id, dto.kind, dto.payment_stage, paymentExpires, paymentSignature, false);
     } else {
       await this.verifyPayosDemo(timestamp, nonce, signature, req?.rawBody ?? Buffer.from(JSON.stringify(dto)));
     }
-    return withoutSecrets(await this.platform.webhook(dto.order_id, dto.kind, dto.payment_stage));
+    const ticketOrder = dto.kind === "ticket" ? await this.platform.markTicketOrderPaid(dto.order_id) : null;
+    const order = ticketOrder ?? await this.platform.webhook(dto.order_id, dto.kind, dto.payment_stage);
+    return isTicketOrder(order) ? publicTicketOrder(order) : withoutSecrets(order);
   }
 
   @Post("momo")
@@ -74,10 +113,13 @@ export class WebhooksController {
     if (Number(dto.resultCode) !== 0) {
       return { received: true, paid: false, order_id: orderId, result_code: dto.resultCode };
     }
+    const isTicket = await this.platform.assertTicketPaymentAmount(orderId, dto.amount);
     const paid = suffix === "renewal"
       ? await this.platform.markApiRentalRenewed(orderId, Number(dto.amount))
-      : await this.platform.webhook(orderId);
-    return { received: true, paid: true, order_id: orderId, order: withoutSecrets(paid) };
+      : isTicket
+        ? await this.platform.markTicketOrderPaid(orderId)
+        : await this.platform.webhook(orderId);
+    return { received: true, paid: true, order_id: orderId, order: isTicket ? publicTicketOrder(paid) : withoutSecrets(paid) };
   }
 
   private async verifyPaymentLink(orderId: string, kind: PayosWebhookDto["kind"], stage: PayosWebhookDto["payment_stage"], expires: string, signature: string, consume = true) {
@@ -125,8 +167,13 @@ export class WebhooksController {
   }
 
   private verifyMomoIpn(dto: Record<string, unknown>) {
-    const accessKey = process.env.MOMO_ACCESS_KEY ?? "F8BBA842ECF85";
-    const secretKey = process.env.MOMO_SECRET_KEY ?? "K951B6PE1waDMi640xX08PD3vg6EkVlz";
+    const isProduction = process.env.NODE_ENV === "production";
+    const accessKey = process.env.MOMO_ACCESS_KEY ?? (isProduction ? "" : "F8BBA842ECF85");
+    const secretKey = process.env.MOMO_SECRET_KEY ?? (isProduction ? "" : "K951B6PE1waDMi640xX08PD3vg6EkVlz");
+    if (!accessKey || !secretKey) throw new UnauthorizedException({ error: "momo_not_configured", message: "MoMo signature verification is not configured" });
+    if (typeof dto.orderId !== "string" || !dto.orderId || !Number.isSafeInteger(Number(dto.amount)) || !Number.isSafeInteger(Number(dto.resultCode))) {
+      throw new BadRequestException({ error: "invalid_momo_result", message: "MoMo payment result is invalid" });
+    }
     const signature = String(dto.signature ?? "");
     if (!signature) throw new UnauthorizedException({ error: "missing_momo_signature", message: "Missing MoMo signature" });
     const rawSignature = [

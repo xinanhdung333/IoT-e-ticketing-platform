@@ -6,6 +6,9 @@
 #include <ArduinoJson.h>
 #include <U8g2lib.h>
 #include <ESP32Servo.h>
+#include <Preferences.h>
+#include <Ed25519.h>
+#include <mbedtls/sha256.h>
 
 // ====== CẤU HÌNH (đổi rồi nạp lại cho từng cổng) ======
 const char* WIFI_SSID   = "SmartQR-Hotspot";      // tên hotspot điện thoại
@@ -13,6 +16,9 @@ const char* WIFI_PASS   = "matkhauhotspot";
 const char* GATEWAY_URL = "http://192.168.43.10:8080"; // IP laptop in ra khi chạy gateway
 const char* GATE_ID     = "gate-1";
 const char* GATE_KEY    = "dan-X-Gate-Key-trong-gateway-config";  // X-Gate-Key, không in ra Serial
+// Direct cloud mode: set API_URL and one-use PAIRING_CODE. Empty API_URL keeps LAN mode.
+const char* API_URL = "";
+const char* PAIRING_CODE = "";
 
 // ====== CHÂN KẾT NỐI ======
 const int QR_RX = 16, QR_TX = 17;             // GM65 UART 9600
@@ -23,7 +29,12 @@ const int SERVO_CLOSED = 0, SERVO_OPEN = 90, OPEN_MS = 3000;
 U8G2_SSD1306_128X64_NONAME_F_HW_I2C oled(U8G2_R0, U8X8_PIN_NONE);  // SDA 21, SCL 22
 Servo barrier;
 bool gatewayUp = false;
+bool onlineMode = false;
 uint32_t okToday = 0, lastHealth = 0;
+Preferences gatePrefs;
+uint8_t devicePrivateKey[32], devicePublicKey[32];
+String deviceToken, deviceNonce;
+uint64_t requestCounter = 0;
 
 void led(bool r, bool g, bool b) { digitalWrite(PIN_LED_R, r); digitalWrite(PIN_LED_G, g); digitalWrite(PIN_LED_B, b); }
 void beep(int ms) { digitalWrite(PIN_BUZZER, HIGH); delay(ms); digitalWrite(PIN_BUZZER, LOW); }
@@ -69,6 +80,89 @@ void checkHealth() {
   http.end();
 }
 
+String encode64(const uint8_t* src, size_t len) {
+  static const char* alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+  String out;
+  for (size_t i = 0; i < len; i += 3) {
+    uint32_t v = (uint32_t)src[i] << 16;
+    if (i + 1 < len) v |= (uint32_t)src[i + 1] << 8;
+    if (i + 2 < len) v |= src[i + 2];
+    out += alphabet[(v >> 18) & 63]; out += alphabet[(v >> 12) & 63];
+    if (i + 1 < len) out += alphabet[(v >> 6) & 63];
+    if (i + 2 < len) out += alphabet[v & 63];
+  }
+  return out;
+}
+
+String publicPem() {
+  uint8_t der[44] = {0x30,0x2a,0x30,0x05,0x06,0x03,0x2b,0x65,0x70,0x03,0x21,0x00};
+  memcpy(der + 12, devicePublicKey, 32);
+  String encoded = encode64(der, sizeof(der));
+  encoded.replace('-', '+'); encoded.replace('_', '/');
+  while (encoded.length() % 4) encoded += '=';
+  String pem = "-----BEGIN PUBLIC KEY-----\n";
+  for (size_t i = 0; i < encoded.length(); i += 64) pem += encoded.substring(i, i + 64) + "\n";
+  return pem + "-----END PUBLIC KEY-----\n";
+}
+
+String sha256(const String& value) {
+  uint8_t digest[32]; char hex[65];
+  mbedtls_sha256((const uint8_t*)value.c_str(), value.length(), digest, 0);
+  for (int i = 0; i < 32; i++) sprintf(hex + i * 2, "%02x", digest[i]);
+  hex[64] = 0; return String(hex);
+}
+
+bool signedApi(const String& method, const String& path, const String& body, JsonDocument& result) {
+  if (!deviceToken.length() || !deviceNonce.length() || WiFi.status() != WL_CONNECTED) return false;
+  requestCounter = gatePrefs.getULong64("counter", 0) + 1;
+  gatePrefs.putULong64("counter", requestCounter);
+  String counter = String((unsigned long long)requestCounter);
+  String canonical = method + "\n" + path + "\n" + counter + "\n" + deviceNonce + "\n" + sha256(body.length() ? body : "{}");
+  uint8_t signature[64];
+  Ed25519::sign(signature, devicePrivateKey, devicePublicKey, (const uint8_t*)canonical.c_str(), canonical.length());
+  HTTPClient http; http.setTimeout(5000);
+  if (!http.begin(String(API_URL) + path)) return false;
+  http.addHeader("Content-Type", "application/json"); http.addHeader("X-Gate-Token", deviceToken);
+  http.addHeader("X-Device-Counter", counter); http.addHeader("X-Device-Nonce", deviceNonce);
+  http.addHeader("X-Device-Signature", encode64(signature, sizeof(signature)));
+  int code = method == "GET" ? http.GET() : http.POST(body);
+  String payload = http.getString(); http.end();
+  if (code < 200 || code >= 300 || deserializeJson(result, payload)) return false;
+  if (result["device_nonce"].is<const char*>()) {
+    deviceNonce = result["device_nonce"].as<String>(); gatePrefs.putString("nonce", deviceNonce);
+  }
+  return true;
+}
+
+bool pairDevice() {
+  if (!API_URL[0] || !PAIRING_CODE[0]) return false;
+  esp_fill_random(devicePrivateKey, sizeof(devicePrivateKey));
+  Ed25519::derivePublicKey(devicePublicKey, devicePrivateKey);
+  JsonDocument req; req["pairing_code"] = PAIRING_CODE; req["public_key"] = publicPem(); req["firmware_version"] = "smartqr-esp32/2";
+  String body; serializeJson(req, body);
+  HTTPClient http; http.setTimeout(8000);
+  if (!http.begin(String(API_URL) + "/api/v1/gates/devices/pair")) return false;
+  http.addHeader("Content-Type", "application/json"); int code = http.POST(body); JsonDocument res;
+  bool ok = code >= 200 && code < 300 && !deserializeJson(res, http.getString()); http.end();
+  if (!ok) return false;
+  deviceToken = res["device_token"].as<String>(); deviceNonce = res["device_nonce"].as<String>();
+  gatePrefs.putBytes("private", devicePrivateKey, sizeof(devicePrivateKey)); gatePrefs.putBytes("public", devicePublicKey, sizeof(devicePublicKey));
+  gatePrefs.putString("token", deviceToken); gatePrefs.putString("nonce", deviceNonce); gatePrefs.putULong64("counter", 0);
+  return deviceToken.length() && deviceNonce.length();
+}
+
+bool heartbeat() {
+  JsonDocument body; body["firmware_version"] = "smartqr-esp32/2"; body["mode"] = "online";
+  String json; serializeJson(body, json); JsonDocument response;
+  return signedApi("POST", String("/api/v1/gates/devices/") + GATE_ID + "/heartbeat", json, response);
+}
+
+bool verifyOnline(const String& qr, JsonDocument& response) {
+  JsonDocument body; body["qr_jwt"] = qr; body["gate_id"] = GATE_ID;
+  String json; serializeJson(body, json);
+  return signedApi("POST", String("/api/v1/gates/devices/") + GATE_ID + "/verify", json, response);
+}
+
 void handleTicket(String qr) {
   qr.trim();
   if (qr.length() < 10) return;
@@ -76,6 +170,19 @@ void handleTicket(String qr) {
   led(true, true, false);                      // vang: dang kiem tra
   show("DANG KIEM TRA...");
   connectWifi();
+  if (onlineMode) {
+    JsonDocument res;
+    uint32_t started = millis();
+    if (!verifyOnline(qr, res)) { gatewayUp = false; show("LOI API ONLINE", "Kiem tra mang/API"); beep(500); return; }
+    gatewayUp = true;
+    bool valid = res["valid"] | false;
+    String l1 = res["oled"][0] | (valid ? "MOI VAO" : "TU CHOI");
+    String l2 = res["oled"][1] | "";
+    Serial.printf("[API] Verify -> %s (%lu ms)\n", valid ? "OK" : "DENY", millis() - started);
+    if (valid) { okToday++; led(false, true, false); show(l1, l2); beep(120); barrier.write(SERVO_OPEN); delay(OPEN_MS); barrier.write(SERVO_CLOSED); }
+    else { led(true, false, false); show(l1, l2); beep(700); delay(1200); }
+    return;
+  }
   HTTPClient http;
   http.setTimeout(2000);
   http.begin(String(GATEWAY_URL) + "/api/scan");
@@ -134,10 +241,20 @@ void setup() {
   barrier.attach(PIN_SERVO);
   barrier.write(SERVO_CLOSED);
   oled.begin();
+  gatePrefs.begin("smartqr-gate", false);
+  onlineMode = API_URL[0] != 0;
+  deviceToken = gatePrefs.getString("token", ""); deviceNonce = gatePrefs.getString("nonce", "");
+  requestCounter = gatePrefs.getULong64("counter", 0);
+  if (gatePrefs.getBytesLength("private") == sizeof(devicePrivateKey) && gatePrefs.getBytesLength("public") == sizeof(devicePublicKey)) {
+    gatePrefs.getBytes("private", devicePrivateKey, sizeof(devicePrivateKey)); gatePrefs.getBytes("public", devicePublicKey, sizeof(devicePublicKey));
+  }
   Serial.printf("\n[BOOT] SmartQR Gate %s\n", GATE_ID);
   connectWifi();
-  checkHealth();
-  Serial.printf("[HEALTH] Gateway %s\n", gatewayUp ? "OK" : "KHONG THAY");
+  if (onlineMode) {
+    if (!deviceToken.length()) pairDevice();
+    gatewayUp = deviceToken.length() && deviceNonce.length() && heartbeat();
+  } else checkHealth();
+  Serial.printf("[HEALTH] %s %s\n", onlineMode ? "API" : "Gateway", gatewayUp ? "OK" : "KHONG THAY");
   idle();
 }
 
@@ -152,7 +269,7 @@ void loop() {
     lastHealth = millis();
     connectWifi();
     bool before = gatewayUp;
-    checkHealth();
+    if (onlineMode) gatewayUp = heartbeat(); else checkHealth();
     if (before != gatewayUp) {
       Serial.printf("[HEALTH] Gateway %s\n", gatewayUp ? "OK" : "MAT KET NOI");
       idle();

@@ -1,10 +1,11 @@
-import { Body, Controller, Get, Headers, Param, Patch, Post, Req, Res, UnauthorizedException } from "@nestjs/common";
+import { Body, Controller, Get, Headers, Param, Patch, Post, Query, Req, Res, UnauthorizedException } from "@nestjs/common";
 import { Request, Response } from "express";
-import { BuyTicketDto, ShowDto } from "../dto";
+import { BuyTicketDto, ShowDto, UpdateShowBannerDto } from "../dto";
 import { PasswordDto } from "../settings-payment.dto";
 import { AuthService } from "../security/auth.service";
 import { ActivityLogService } from "../services/activity-log.service";
 import { PlatformService } from "../services/platform.service";
+import { Throttle } from "@nestjs/throttler";
 
 @Controller()
 export class ShowsController {
@@ -23,6 +24,15 @@ export class ShowsController {
       metadata: { name: dto.name, location: dto.location, ticket_price: dto.ticket_price, total_tickets: dto.total_tickets },
       req
     });
+    return result;
+  }
+
+  @Patch("shows/:id/banner")
+  async updateBanner(@Param("id") id: string, @Body() dto: UpdateShowBannerDto, @Headers("authorization") authorization: string | undefined, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
+    const session = await this.allowCustomerOnly(authorization, res);
+    if (!session) return;
+    const result = await this.platform.updateShowBanner(id, session.sub, dto.banner);
+    await this.activity.record({ session, action: "UPDATE_SHOW_BANNER", targetType: "Show", targetId: id, metadata: {}, req });
     return result;
   }
 
@@ -49,7 +59,19 @@ export class ShowsController {
     return this.platform.getShow(slug);
   }
 
+  @Get("e/orders/:orderId/free-ticket")
+  freeTicketOrder(@Param("orderId") orderId: string, @Query("expires") expires: string, @Query("signature") signature: string) {
+    return this.platform.getPublicFreeTicketOrder(orderId, expires, signature);
+  }
+
+  @Post("e/orders/:orderId/recover")
+  @Throttle({ default: { limit: 3, ttl: 60_000 } })
+  recover(@Param("orderId") orderId: string, @Body() body: { email?: string }) {
+    return this.platform.resendTicketAccess(orderId, typeof body.email === "string" ? body.email : "");
+  }
+
   @Post("e/:slug/buy")
+  @Throttle({ default: { limit: Number(process.env.PUBLIC_TICKET_RATE_LIMIT ?? 10), ttl: 60_000 } })
   buy(@Param("slug") slug: string, @Body() dto: BuyTicketDto) {
     return this.platform.buyTickets(slug, dto);
   }

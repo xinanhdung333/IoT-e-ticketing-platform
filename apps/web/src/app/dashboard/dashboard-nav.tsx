@@ -40,8 +40,8 @@ import {
 import { API_URL } from "@/lib/api";
 
 const pageNav = [
+  ["S\u1ef1 ki\u1ec7n", "/dashboard/events", CalendarPlus],
   ["Sản phẩm & thuê", "/dashboard/pages/san-pham", Package],
-  ["Tạo show", "/dashboard/pages/tao-show", CalendarPlus],
   ["Linh kiện", "/dashboard/pages/linh-kien", Boxes],
   ["Bảng giá", "/dashboard/pages/bang-gia", Tags],
   ["Thuê API", "/dashboard/pages/thue-api", Code2],
@@ -53,7 +53,7 @@ const primaryNav = [
   ["Tổng quan", "/dashboard", LayoutDashboard],
   ["Đơn thuê", "/dashboard/rentals", Truck],
   ["Đơn thuê API", "/dashboard/api-rental", ReceiptText],
-  ["Show", "/dashboard/shows", Radio],
+  ["Qu\u1ea3n l\u00fd s\u1ef1 ki\u1ec7n", "/dashboard/event-management", Radio],
   ["API Keys", "/dashboard/api-keys", KeyRound],
   ["IoT Developer", "/dashboard/iot-developer", Code2],
   ["Vận hành trực tiếp", "/dashboard/van-hanh", Activity],
@@ -63,6 +63,16 @@ const primaryNav = [
   ["Tài liệu nội bộ", "/dashboard/documents", FileText],
   ["Quét thử", "/dashboard/scan", ScanLine],
   ["Cá nhân", "/dashboard/profile", UserRound]
+] as const;
+
+const eventChildren = [
+  ["show-create", "Show", "/dashboard/pages/tao-show", CalendarPlus],
+  ["voucher-create", "Voucher", "/dashboard/vouchers?create=1", Gift]
+] as const;
+
+const eventManagementChildren = [
+  ["show-management", "Qu\u1ea3n l\u00fd show", "/dashboard/shows", Radio],
+  ["voucher-management", "Qu\u1ea3n l\u00fd voucher", "/dashboard/vouchers", Gift]
 ] as const;
 
 const apiKeyChildren = [
@@ -80,6 +90,9 @@ function isActive(pathname: string, href: string) {
 
 export function DashboardNav() {
   const [apiOpen, setApiOpen] = useState(false);
+  const [eventOpen, setEventOpen] = useState(false);
+  const [eventManagementOpen, setEventManagementOpen] = useState(false);
+  const [voucherCreateMode, setVoucherCreateMode] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
@@ -88,6 +101,11 @@ export function DashboardNav() {
 
   useEffect(() => {
     setApiOpen(window.location.pathname.startsWith("/dashboard/api-keys"));
+    const path = window.location.pathname;
+    const creatingVoucher = path.startsWith("/dashboard/vouchers") && new URLSearchParams(window.location.search).get("create") === "1";
+    setVoucherCreateMode(creatingVoucher);
+    setEventOpen(path.startsWith("/dashboard/pages/tao-show") || creatingVoucher);
+    setEventManagementOpen(path.startsWith("/dashboard/shows") || (path.startsWith("/dashboard/vouchers") && !creatingVoucher));
     setCollapsed(window.localStorage.getItem("smartqr_sidebar_collapsed") === "true");
   }, []);
 
@@ -103,8 +121,10 @@ export function DashboardNav() {
 
   const currentTitle = useMemo(() => {
     const allItems = [...primaryNav, ...pageNav];
+    if (isActive(pathname, "/dashboard/vouchers")) return voucherCreateMode ? "T\u1ea1o voucher" : "Qu\u1ea3n l\u00fd voucher";
+    if (isActive(pathname, "/dashboard/pages/tao-show")) return "T\u1ea1o show";
     return allItems.find(([, href]) => isActive(pathname, href))?.[0] ?? "Tổng quan";
-  }, [pathname]);
+  }, [pathname, voucherCreateMode]);
 
   function selectApiSection(sectionId: string, href: string) {
     if (pathname.startsWith("/dashboard/api-keys")) {
@@ -185,7 +205,21 @@ export function DashboardNav() {
         <div className="grid gap-5">
           <div>
             {!collapsed && <p className="px-3 pb-2 text-[11px] font-semibold uppercase tracking-wide text-zinc-500">Menu trang</p>}
-            <div className="grid gap-1">{pageNav.map(([label, href, Icon]) => renderNavItem(label, href, Icon))}</div>
+            <div className="grid gap-1">{pageNav.map(([label, href, Icon]) => {
+              if (href !== "/dashboard/events") return renderNavItem(label, href, Icon);
+              const groupActive = eventChildren.some(([, , childHref]) => isActive(pathname, childHref.split("?")[0]) && (childHref.includes("?create=1") ? voucherCreateMode : !(childHref.startsWith("/dashboard/vouchers") && voucherCreateMode)));
+              return <div key={href}>
+                <button type="button" title={collapsed ? label : undefined} aria-expanded={eventOpen && !collapsed} className={`flex min-h-11 w-full items-center gap-3 rounded-lg px-3 text-left text-sm font-medium transition ${collapsed ? "justify-center" : ""} ${groupActive ? "bg-white text-zinc-950 shadow-sm" : "text-zinc-300 hover:bg-white/10 hover:text-white"}`} onClick={() => { if (collapsed) setCollapsed(false); setEventOpen(value => collapsed ? true : !value); }}>
+                  <Icon size={18} className="shrink-0" />{!collapsed && <span className="flex-1">{label}</span>}{!collapsed && <ChevronDown size={15} className={`transition-transform duration-200 ${eventOpen ? "rotate-180" : ""}`} />}
+                </button>
+                <div className={`grid overflow-hidden transition-[grid-template-rows,opacity] duration-200 ease-out ${eventOpen && !collapsed ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0"}`}>
+                  <div className="min-h-0"><div className="ml-5 mt-1 grid gap-1 border-l border-white/10 pl-2">{eventChildren.map(([childId, childLabel, childHref, ChildIcon]) => {
+                    const childActive = isActive(pathname, childHref.split("?")[0]) && (childHref.includes("?create=1") ? voucherCreateMode : !(childHref.startsWith("/dashboard/vouchers") && voucherCreateMode));
+                    return <Link key={childId} href={childHref} className={`flex min-h-9 items-center gap-2 rounded-lg px-2 text-xs font-medium transition ${childActive ? "bg-white/10 text-white" : "text-zinc-400 hover:bg-white/10 hover:text-white"}`}><ChildIcon size={14} />{childLabel}</Link>;
+                  })}</div></div>
+                </div>
+              </div>;
+            })}</div>
           </div>
 
           <div>
@@ -193,6 +227,31 @@ export function DashboardNav() {
             <div className="grid gap-1">
               {primaryNav.map(([label, href, Icon]) => {
                 const active = isActive(pathname, href);
+
+                if (href === "/dashboard/event-management") {
+                  const management = true;
+                  const items = eventManagementChildren;
+                  const groupOpen = eventManagementOpen;
+                  const groupActive = items.some(([, , childHref]) => isActive(pathname, childHref.split("?")[0]) && (childHref.includes("?create=1") ? voucherCreateMode : !(childHref.startsWith("/dashboard/vouchers") && voucherCreateMode)));
+                  const GroupIcon = Icon;
+                  return (
+                    <div key={href}>
+                      <button type="button" title={collapsed ? label : undefined} aria-expanded={groupOpen && !collapsed} className={`flex min-h-11 w-full items-center gap-3 rounded-lg px-3 text-left text-sm font-medium transition ${collapsed ? "justify-center" : ""} ${groupActive ? "bg-white text-zinc-950 shadow-sm" : "text-zinc-300 hover:bg-white/10 hover:text-white"}`} onClick={() => { if (collapsed) setCollapsed(false); setEventManagementOpen(value => collapsed ? true : !value); }}>
+                        <GroupIcon size={18} className="shrink-0" />
+                        {!collapsed && <span className="flex-1">{label}</span>}
+                        {!collapsed && <ChevronDown size={15} className={`transition-transform duration-200 ${groupOpen ? "rotate-180" : ""}`} />}
+                      </button>
+                      <div className={`grid overflow-hidden transition-[grid-template-rows,opacity] duration-200 ease-out ${groupOpen && !collapsed ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0"}`}>
+                        <div className="min-h-0"><div className="ml-5 mt-1 grid gap-1 border-l border-white/10 pl-2">
+                          {items.map(([childId, childLabel, childHref, ChildIcon]) => {
+                            const childActive = isActive(pathname, childHref.split("?")[0]) && (childHref.includes("?create=1") ? voucherCreateMode : !(childHref.startsWith("/dashboard/vouchers") && voucherCreateMode));
+                            return <Link key={childId} href={childHref} className={`flex min-h-9 items-center gap-2 rounded-lg px-2 text-xs font-medium transition ${childActive ? "bg-white/10 text-white" : "text-zinc-400 hover:bg-white/10 hover:text-white"}`}><ChildIcon size={14} />{childLabel}</Link>;
+                          })}
+                        </div></div>
+                      </div>
+                    </div>
+                  );
+                }
 
                 if (href === "/dashboard/api-keys") {
                   return (

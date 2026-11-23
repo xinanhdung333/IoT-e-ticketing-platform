@@ -68,6 +68,15 @@ test("server pull never un-uses a ticket that was scanned locally", () => {
   assert.equal(store.check(show.ticket("t-2"), "gate-1").code, "already_used", "ticket used online elsewhere is blocked at the LAN gates");
 });
 
+test("show tickets stop scanning after the offline allowance or a local clock rollback", () => {
+  const { store, show } = seeded();
+  const qr = show.ticket("t-1");
+  store.set("last_online_at", new Date(Date.now() - 31 * 60_000).toISOString());
+  assert.equal(store.check(qr, "gate-1").code, "offline_window_exceeded");
+  store.set("last_online_at", new Date(Date.now() + 60_000).toISOString());
+  assert.equal(store.check(qr, "gate-1").code, "offline_window_exceeded");
+});
+
 // Fake online SmartQR API: bootstrap, tickets delta, sync.
 function fakeServer(show, state, token = "device-secret") {
   return http.createServer(async (req, res) => {

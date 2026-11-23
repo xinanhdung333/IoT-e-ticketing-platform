@@ -9,6 +9,82 @@ type Device = { id: string; showId: string; gateId: string; status: string; toke
 export class GateDeviceService {
   constructor(private readonly prisma: PrismaService) {}
 
+  async issuePairingCode(ownerId: string, showId: string, gateId: string, ttlMinutes = 5) {
+    if (!/^[a-zA-Z0-9_-]{2,64}$/.test(gateId)) throw new ForbiddenException("gate_id must be 2-64 safe characters");
+    if (!Number.isInteger(ttlMinutes) || ttlMinutes < 1 || ttlMinutes > 15) throw new ForbiddenException("Pairing code lifetime must be 1-15 minutes");
+    const show = await this.prisma.show.findUnique({ where: { id: showId }, select: { ownerId: true, status: true } });
+    if (!show) throw new NotFoundException("Show not found");
+    if (show.ownerId !== ownerId) throw new ForbiddenException("Only the show owner can pair a scanner");
+    if (show.status !== "ACTIVE") throw new ForbiddenException("Show must be active before pairing a scanner");
+    const code = String(crypto.randomInt(0, 1_000_000)).padStart(6, "0");
+    const expiresAt = new Date(Date.now() + ttlMinutes * 60_000);
+    await this.prisma.gatePairingCode.create({ data: { showId, gateId, codeHash: this.hash(code), expiresAt, createdBy: ownerId } });
+    return { show_id: showId, gate_id: gateId, pairing_code: code, expires_at: expiresAt.toISOString() };
+  }
+
+  async pair(code: string, publicKeyPem: string, firmwareVersion?: string) {
+    if (!/^\d{6}$/.test(code) || typeof publicKeyPem !== "string" || publicKeyPem.length > 4096) throw new ForbiddenException("Invalid pairing request");
+    let publicKey: crypto.KeyObject;
+    try { publicKey = crypto.createPublicKey(publicKeyPem); } catch { throw new ForbiddenException("Invalid device public key"); }
+    if (publicKey.asymmetricKeyType !== "ed25519") throw new ForbiddenException("Device key must be Ed25519");
+    const pairing = await this.prisma.gatePairingCode.findUnique({ where: { codeHash: this.hash(code) }, include: { show: { select: { status: true } } } });
+    if (!pairing || pairing.consumedAt || pairing.expiresAt <= new Date() || pairing.show.status !== "ACTIVE") throw new UnauthorizedException("Pairing code is invalid, expired, or already used");
+    const consumed = await this.prisma.gatePairingCode.updateMany({ where: { id: pairing.id, consumedAt: null, expiresAt: { gt: new Date() } }, data: { consumedAt: new Date() } });
+    if (!consumed.count) throw new UnauthorizedException("Pairing code was already used");
+    const existing = await this.prisma.gateDevice.findUnique({ where: { showId_gateId: { showId: pairing.showId, gateId: pairing.gateId } } });
+    const deviceToken = crypto.randomBytes(32).toString("base64url");
+    const nonce = crypto.randomBytes(24).toString("base64url");
+    const data = { tokenHash: this.hash(deviceToken), publicKey: publicKey.export({ type: "spki", format: "pem" }).toString(), pairedAt: new Date(), pairingExpiresAt: new Date(Date.now() + 365 * 24 * 60 * 60_000), lastCounter: 0n, challengeNonce: nonce, challengeExpiresAt: new Date(Date.now() + 48 * 60 * 60_000), firmwareVersion: firmwareVersion?.slice(0, 80) ?? null, status: "ACTIVE", revokedAt: null };
+    const device = existing
+      ? await this.prisma.gateDevice.update({ where: { id: existing.id }, data })
+      : await this.prisma.gateDevice.create({ data: { showId: pairing.showId, gateId: pairing.gateId, ...data } });
+    const keyring = await this.prisma.showSigningKey.findMany({ where: { showId: pairing.showId, status: { not: "REVOKED" } }, select: { kid: true, publicKey: true, status: true }, orderBy: { version: "desc" } });
+    return { device_id: device.id, show_id: pairing.showId, gate_id: pairing.gateId, device_token: deviceToken, device_nonce: nonce, server_time: new Date().toISOString(), keyring };
+  }
+
+  async verifyDeviceRequest(input: { rawToken?: string; gateId: string; method: string; path: string; body: unknown; signature?: string; counter?: string; nonce?: string }) {
+    const device = await this.findDevice(input.rawToken, input.gateId);
+    if (!device.publicKey) return device; // One-release compatibility for already provisioned legacy gates.
+    if (!input.signature || input.signature.length > 128 || !/^[A-Za-z0-9_-]+$/.test(input.signature) || !input.counter || input.counter.length > 20 || !/^\d+$/.test(input.counter) || !input.nonce || input.nonce.length > 128) throw new UnauthorizedException("Device signature is required");
+    const counter = BigInt(input.counter);
+    if (counter < 1n) throw new UnauthorizedException("Device counter must be positive");
+    const now = new Date();
+    const isHeartbeat = input.method.toUpperCase() === "POST" && input.path.endsWith("/heartbeat");
+    if (!device.challengeNonce || input.nonce !== device.challengeNonce || !device.challengeExpiresAt || (!isHeartbeat && device.challengeExpiresAt <= now)) throw new UnauthorizedException("Device nonce expired; send a heartbeat to refresh it");
+    const bodyHash = crypto.createHash("sha256").update(JSON.stringify(input.body ?? {})).digest("hex");
+    const canonical = [input.method.toUpperCase(), input.path, input.counter, input.nonce, bodyHash].join("\n");
+    let valid = false;
+    try { valid = crypto.verify(null, Buffer.from(canonical), device.publicKey, Buffer.from(input.signature, "base64url")); } catch { valid = false; }
+    if (!valid) throw new UnauthorizedException("Invalid device signature");
+    const accepted = await this.prisma.gateDevice.updateMany({ where: { id: device.id, status: "ACTIVE", challengeNonce: input.nonce, lastCounter: { lt: counter } }, data: { lastCounter: counter } });
+    if (!accepted.count) throw new UnauthorizedException("Device request replayed or counter is stale");
+    return device;
+  }
+
+  async heartbeat(rawToken: string | undefined, gateId: string, body: { device_time?: string; firmware_version?: string; mode?: string }) {
+    const device = await this.findDevice(rawToken, gateId);
+    const now = new Date();
+    const nonce = device.challengeNonce ?? crypto.randomBytes(24).toString("base64url");
+    await this.prisma.gateDevice.update({ where: { id: device.id }, data: {
+      lastHeartbeatAt: now, deviceTime: body.device_time && Number.isFinite(Date.parse(body.device_time)) ? new Date(body.device_time) : null,
+      firmwareVersion: body.firmware_version?.slice(0, 80), mode: body.mode === "lan_offline" || body.mode === "hybrid" ? body.mode : "online",
+      challengeNonce: nonce, challengeExpiresAt: new Date(now.getTime() + 48 * 60 * 60_000)
+    } });
+    return { ok: true, server_time: now.toISOString(), device_nonce: nonce, clock_skew_ms: body.device_time ? now.getTime() - Date.parse(body.device_time) : null };
+  }
+
+  async listForShow(showId: string) {
+    return this.prisma.gateDevice.findMany({ where: { showId }, select: { gateId: true, status: true, mode: true, firmwareVersion: true, maxOfflineMinutes: true, lastHeartbeatAt: true, lastSyncAt: true, revokedAt: true, pairedAt: true, createdAt: true }, orderBy: { createdAt: "asc" } });
+  }
+
+  private async findDevice(rawToken: string | undefined, gateId: string) {
+    if (!rawToken) throw new UnauthorizedException("Missing gate device token");
+    const device = await this.prisma.gateDevice.findUnique({ where: { tokenHash: this.hash(rawToken) } });
+    if (!device || device.status !== "ACTIVE" || device.gateId !== gateId) throw new UnauthorizedException("Gate device is revoked or invalid");
+    if (device.pairingExpiresAt && device.pairingExpiresAt <= new Date()) throw new UnauthorizedException("Gate device pairing has expired");
+    return device;
+  }
+
   async assign(showId: string, gateId: string, maxOfflineMinutes = 30) {
     if (!/^[a-zA-Z0-9_-]{2,64}$/.test(gateId)) throw new ForbiddenException("gate_id must be 2-64 safe characters");
     if (!Number.isInteger(maxOfflineMinutes) || maxOfflineMinutes < 1 || maxOfflineMinutes > 1440) throw new ForbiddenException("max_offline_minutes must be 1-1440");
@@ -113,8 +189,9 @@ export class GateDeviceService {
         continue;
       }
       const tid = payload.tid;
-      const ticket = await this.prisma.ticket.findFirst({ where: { showId: device.showId, jti: event.tid }, select: { id: true, isUsed: true } });
+      const ticket = await this.prisma.ticket.findFirst({ where: { showId: device.showId, jti: event.tid }, select: { id: true, isUsed: true, status: true, show: { select: { endAt: true, status: true } } } });
       if (!ticket) { finalReason = "unknown_ticket"; await this.recordAudit(device.showId, gateId, event, finalResult, finalReason); rejected.push({ tid, reason: finalReason }); processed_event_ids.push(event.event_id); continue; }
+      if (ticket.status !== "issued" || ticket.show.status !== "ACTIVE" || new Date() >= ticket.show.endAt || usedAt >= ticket.show.endAt) { finalReason = "show_ended_or_ticket_inactive"; await this.recordAudit(device.showId, gateId, event, finalResult, finalReason); rejected.push({ tid, reason: finalReason }); processed_event_ids.push(event.event_id); continue; }
       const revoked = await this.prisma.revokedResource.findUnique({ where: { resourceType_jti: { resourceType: "ticket", jti: tid } } });
       if (revoked) { finalReason = "revoked"; await this.recordAudit(device.showId, gateId, event, finalResult, finalReason); rejected.push({ tid, reason: finalReason }); processed_event_ids.push(event.event_id); continue; }
       const priorGates = await this.prisma.gateScanEvent.findMany({ where: { showId: device.showId, tid, result: { in: ["ACCEPTED", "CONFLICT"] } }, select: { gateId: true } });

@@ -13,6 +13,7 @@ const STEP_SECONDS = 30;
 const CLOCK_SKEW_SECONDS = 300;
 
 export const REASONS = {
+  offline_window_exceeded: { vi: "Offline allowance expired; reconnect the gateway", oled: "HET HAN OFFLINE" },
   accepted: { vi: "Hợp lệ - mời vào", oled: "MOI VAO" },
   invalid_format: { vi: "Mã QR không đúng định dạng vé", oled: "QR KHONG HOP LE" },
   legacy_ticket: { vi: "Vé định dạng cũ - hãy quét online", oled: "VE CU - QUET ONLINE" },
@@ -91,6 +92,7 @@ export class GatewayStore {
       this.set("max_offline_minutes", data.max_offline_minutes);
       this.set("last_bootstrap_at", new Date().toISOString());
       this.set("server_time", data.server_time);
+      this.set("last_online_at", new Date().toISOString());
       this.db.exec("DELETE FROM signing_keys");
       const insertKey = this.db.prepare("INSERT INTO signing_keys (kid, public_key, status) VALUES (?, ?, ?)");
       for (const key of data.keyring ?? []) insertKey.run(key.kid, key.publicKey, key.status ?? "ACTIVE");
@@ -227,6 +229,14 @@ export class GatewayStore {
     const row = this.ticket(payload.tid);
     if (!row) return { ...base, ok: false, code: "not_in_list" };
     if (row.status === "revoked") return { ...base, ok: false, code: "revoked" };
+    if (this.get("mode") !== "demo") {
+      const lastOnlineAt = Date.parse(this.get("last_online_at") ?? "");
+      const maxOfflineMinutes = Number(this.get("max_offline_minutes"));
+      const offlineAge = now.getTime() - lastOnlineAt;
+      if (!Number.isFinite(lastOnlineAt) || !Number.isFinite(maxOfflineMinutes) || maxOfflineMinutes < 1 || offlineAge < 0 || offlineAge > maxOfflineMinutes * 60_000) {
+        return { ...base, ok: false, code: "offline_window_exceeded" };
+      }
+    }
     if (row.is_used) return { ...base, ok: false, code: "already_used", used_at: row.used_at, used_gate: row.used_gate };
     return { ...base, ok: true, buyer_name: row.buyer_name, tier: row.tier ?? payload.tier };
   }

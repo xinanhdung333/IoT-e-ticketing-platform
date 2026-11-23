@@ -287,6 +287,7 @@ test("SmartQR API platform integration: scopes, sandbox, quota, bulk, rate and s
       themeColor: "#18181b",
       location: "Test gate",
       startAt: new Date(Date.now() + 86_400_000),
+      endAt: new Date(Date.now() + 90_000_000),
       ticketPrice: 100000,
       totalTickets: 10,
       payoutAccount: {}

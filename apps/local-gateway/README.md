@@ -19,7 +19,7 @@
 2. **Check vé cho cổng** (`POST /api/scan`): kiểm tra chữ ký, đúng show, còn hạn, chưa thu hồi, **có trong danh sách**, chưa dùng. Sau đó đánh dấu đã dùng ngay trong DB local. Mỗi lần check mất vài mili-giây.
    - Vì các cổng dùng chung một DB, cùng một vé quét ở cổng 1 rồi đến cổng 2 sẽ bị chặn ngay. Không phải đợi đồng bộ mới phát hiện trùng.
    - Vé hợp lệ nhưng chưa có trong danh sách (vừa bán sau lần kéo gần nhất): nếu đang online, gateway kéo danh sách lại ngay rồi kiểm tra lần nữa.
-3. **Đồng bộ định kỳ**: cứ 10 giây đẩy log quét lên server (`/sync`), cứ 30 giây kéo lại vé, khóa và vé thu hồi. Khi mất 4G, cổng vẫn quét bình thường; log nằm chờ và được đẩy lên khi có mạng lại.
+3. **Đồng bộ định kỳ**: cứ 10 giây đẩy log quét lên server (`/sync`), cứ 30 giây kéo lại vé, khóa và vé thu hồi. Khi mất 4G, cổng tiếp tục quét trong giới hạn `max_offline_minutes`; hết hạn hoặc phát hiện đồng hồ gateway bị lùi thì vé show bị từ chối cho đến khi gateway đồng bộ lại. Log quét vẫn nằm trong SQLite để gửi khi kết nối phục hồi.
 
 ## Cài đặt (làm 1 lần)
 

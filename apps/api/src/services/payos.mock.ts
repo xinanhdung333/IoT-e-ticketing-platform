@@ -92,9 +92,11 @@ export class PayosMockService {
   }
 
   private async createMomoPaymentLink(input: PaymentLinkInput) {
-    const partnerCode = process.env.MOMO_PARTNER_CODE?.trim() || "MOMO";
-    const accessKey = process.env.MOMO_ACCESS_KEY?.trim() || "F8BBA842ECF85";
-    const secretKey = process.env.MOMO_SECRET_KEY?.trim() || "K951B6PE1waDMi640xX08PD3vg6EkVlz";
+    const isProduction = process.env.NODE_ENV === "production";
+    const partnerCode = process.env.MOMO_PARTNER_CODE?.trim() || (isProduction ? "" : "MOMO");
+    const accessKey = process.env.MOMO_ACCESS_KEY?.trim() || (isProduction ? "" : "F8BBA842ECF85");
+    const secretKey = process.env.MOMO_SECRET_KEY?.trim() || (isProduction ? "" : "K951B6PE1waDMi640xX08PD3vg6EkVlz");
+    if (!partnerCode || !accessKey || !secretKey) throw new BadGatewayException({ error: "momo_not_configured", message: "MoMo payment is not configured" });
     const endpoint = process.env.MOMO_ENDPOINT?.trim() || "https://test-payment.momo.vn/v2/gateway/api/create";
     const baseUrl = process.env.WEB_ORIGIN?.trim() || "http://localhost:3000";
     const apiUrl = process.env.API_PUBLIC_URL?.trim() || `http://localhost:${process.env.PORT ?? 4000}`;

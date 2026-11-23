@@ -7,11 +7,25 @@ import { PrismaService } from "../services/prisma.service";
 import { RedisService } from "../services/redis.service";
 import { ActivityLogService } from "../services/activity-log.service";
 import { Signer } from "../services/show-ticket-signer.service";
+import { PlatformService } from "../services/platform.service";
 import { GateDeviceService } from "../services/gate-device.service";
+import { VoucherService } from "../services/voucher.service";
 
 @Controller("admin")
 export class AdminController {
-  constructor(private readonly prisma: PrismaService, private readonly auth: AuthService, private readonly redis: RedisService, private readonly keys: ApiKeyIssuanceService, private readonly activity: ActivityLogService, private readonly ticketSigner: Signer, private readonly gateDevices: GateDeviceService) {}
+  constructor(private readonly prisma: PrismaService, private readonly auth: AuthService, private readonly redis: RedisService, private readonly keys: ApiKeyIssuanceService, private readonly activity: ActivityLogService, private readonly ticketSigner: Signer, private readonly gateDevices: GateDeviceService, private readonly platform: PlatformService, private readonly vouchers: VoucherService) {}
+
+  @Get("vouchers/pending")
+  async pendingVouchers(@Headers("authorization") authorization?: string) {
+    await this.assertAdmin(authorization);
+    return this.vouchers.listPendingForAdmin();
+  }
+
+  @Post("vouchers/:id/review")
+  async reviewVoucher(@Headers("authorization") authorization: string | undefined, @Param("id") id: string, @Body() body: { approved?: boolean }) {
+    await this.assertAdmin(authorization);
+    return this.vouchers.reviewAsAdmin(id, body.approved === true);
+  }
 
   @Get("summary")
   async summary(@Headers("authorization") authorization?: string) {
@@ -290,7 +304,7 @@ export class AdminController {
     return this.prisma.show.findMany({
       select: {
         id: true, slug: true, name: true, status: true, soldTickets: true, totalTickets: true,
-        ticketPrice: true, installationStatus: true, scannerCount: true, installationNote: true,
+        ticketPrice: true, installationStatus: true, scannerCount: true, installationNote: true, offlineKeyStatus: true,
         owner: { select: { id: true, email: true } },
         apiKeys: { select: { prefix: true, status: true, revokeAt: true } },
         gateDevices: { select: { gateId: true, status: true, maxOfflineMinutes: true, lastSyncAt: true, revokedAt: true } }
@@ -307,6 +321,7 @@ export class AdminController {
     if (dto.status === "ACTIVE") {
       const show = await this.prisma.show.findUnique({ where: { id } });
       if (!show) throw new NotFoundException("Show not found");
+      if (show.offlineKeyStatus !== "READY") throw new ConflictException({ error: "offline_keys_not_ready", message: "Kh\u00f4ng th\u1ec3 duy\u1ec7t show: kh\u00f3a qu\u00e9t offline ch\u01b0a s\u1eb5n s\u00e0ng. H\u00e3y th\u1eed kh\u1edfi t\u1ea1o l\u1ea1i kh\u00f3a." });
       if (!await this.prisma.showSigningKey.findFirst({ where: { showId: id, status: "ACTIVE" } })) await this.ticketSigner.createShowKey(id);
       const updated = await this.prisma.show.update({ where: { id }, data: { status: "ACTIVE", approvedAt: new Date() } });
       await this.activity.record({ session: admin, action: "APPROVE_SHOW", targetType: "Show", targetId: id });
@@ -315,6 +330,14 @@ export class AdminController {
     const updated = await this.prisma.show.update({ where: { id }, data: { status: dto.status as ShowStatus } });
     await this.activity.record({ session: admin, action: "UPDATE_SHOW_STATUS", targetType: "Show", targetId: id, metadata: { status: dto.status } });
     return updated;
+  }
+
+  @Post("shows/:id/offline-key/retry")
+  async retryShowOfflineKey(@Param("id") id: string, @Headers("authorization") authorization?: string) {
+    const admin = await this.assertAdmin(authorization);
+    const result = await this.platform.retryShowOfflineKey(id);
+    await this.activity.record({ session: admin, action: "RETRY_SHOW_OFFLINE_KEY", targetType: "Show", targetId: id, metadata: { status: result.offlineKeyStatus } });
+    return { show_id: id, offline_key_status: result.offlineKeyStatus };
   }
 
   @Get("shows/:id/gate-key")

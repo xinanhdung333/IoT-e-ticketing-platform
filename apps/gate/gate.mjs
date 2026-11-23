@@ -97,8 +97,22 @@ export class LocalGate {
   }
 }
 
-async function requestJson(url, token, method = "GET", body) {
-  const response = await fetch(url, { method, headers: { "x-gate-token": token, "content-type": "application/json" }, ...(body ? { body: JSON.stringify(body) } : {}), signal: AbortSignal.timeout(10000) });
+async function requestJson(url, config, method = "GET", body) {
+  const bodyText = body === undefined ? "" : JSON.stringify(body);
+  const headers = { "x-gate-token": config.device_token, "content-type": "application/json" };
+  if (config.device_private_key && config.device_nonce) {
+    config.request_counter = Number(config.request_counter ?? 0) + 1;
+    fs.writeFileSync(config.config_path, JSON.stringify(config, null, 2));
+    const counter = String(config.request_counter);
+    const requestUrl = new URL(url);
+    const requestPath = `${requestUrl.pathname}${requestUrl.search}`;
+    const bodyHash = crypto.createHash("sha256").update(bodyText || "{}").digest("hex");
+    const canonical = [method.toUpperCase(), requestPath, counter, config.device_nonce, bodyHash].join("\n");
+    headers["x-device-signature"] = crypto.sign(null, Buffer.from(canonical), config.device_private_key).toString("base64url");
+    headers["x-device-counter"] = counter;
+    headers["x-device-nonce"] = config.device_nonce;
+  }
+  const response = await fetch(url, { method, headers, ...(bodyText ? { body: bodyText } : {}), signal: AbortSignal.timeout(10000) });
   const result = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(result.message ?? result.error ?? `HTTP ${response.status}`);
   return result;
@@ -108,12 +122,12 @@ async function main(args) {
   const [command, ...rest] = args;
   const opts = Object.fromEntries(rest.map(value => { const [key, ...tail] = value.replace(/^--/, "").split("="); return [key, tail.join("=")]; }));
   const configPath = path.resolve(opts.config ?? "gate-config.json");
-  const config = JSON.parse(fs.readFileSync(configPath, "utf8"));
+  const config = { ...JSON.parse(fs.readFileSync(configPath, "utf8")), config_path: configPath };
   const gate = new LocalGate(config.db_path, config);
   try {
     if (command === "bootstrap") {
       const endpoint = `${config.api_url}/api/v1/gates/devices/${encodeURIComponent(config.gate_id)}/bootstrap?since=${encodeURIComponent(gate.setting("revoked_cursor") ?? new Date(0).toISOString())}`;
-      const data = await requestJson(endpoint, config.device_token);
+      const data = await requestJson(endpoint, config);
       gate.provision(data);
       console.log(JSON.stringify({ synced: true, gate_id: config.gate_id, key_count: data.keyring.length, revoked_count: data.revoked.length }));
     } else if (command === "scan") {
@@ -121,17 +135,35 @@ async function main(args) {
       console.log(JSON.stringify(gate.scan(token)));
     } else if (command === "scan-online") {
       const token = opts.qr ?? fs.readFileSync(0, "utf8").trim();
-      const data = await requestJson(`${config.api_url}/api/v1/gates/devices/${encodeURIComponent(config.gate_id)}/verify`, config.device_token, "POST", { qr_jwt: token, gate_id: config.gate_id });
+      const data = await requestJson(`${config.api_url}/api/v1/gates/devices/${encodeURIComponent(config.gate_id)}/verify`, config, "POST", { qr_jwt: token, gate_id: config.gate_id });
       console.log(JSON.stringify(data));
     } else if (command === "sync") {
       const items = gate.pendingSync();
-      const data = await requestJson(`${config.api_url}/api/v1/gates/devices/${encodeURIComponent(config.gate_id)}/sync`, config.device_token, "POST", { events: items });
+      const data = await requestJson(`${config.api_url}/api/v1/gates/devices/${encodeURIComponent(config.gate_id)}/sync`, config, "POST", { events: items });
       if (data.processed_event_ids?.length) gate.acceptSync(data.processed_event_ids);
       const bootstrapUrl = `${config.api_url}/api/v1/gates/devices/${encodeURIComponent(config.gate_id)}/bootstrap?since=${encodeURIComponent(gate.setting("revoked_cursor") ?? new Date(0).toISOString())}`;
-      gate.provision(await requestJson(bootstrapUrl, config.device_token));
+      gate.provision(await requestJson(bootstrapUrl, config));
       console.log(JSON.stringify(data));
+    } else if (command === "pair") {
+      const gateId = opts["gate-id"] ?? config.gate_id;
+      const pairingCode = opts.code;
+      if (!gateId || !pairingCode || !config.api_url) throw new Error("Usage: node gate.mjs pair --api=http://localhost:4000 --gate-id=gate-a --code=123456 --config=gate-config.json");
+      const keys = crypto.generateKeyPairSync("ed25519");
+      const privatePem = keys.privateKey.export({ type: "pkcs8", format: "pem" }).toString();
+      const publicPem = keys.publicKey.export({ type: "spki", format: "pem" }).toString();
+      const response = await fetch(`${config.api_url}/api/v1/gates/devices/pair`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ pairing_code: pairingCode, public_key: publicPem, firmware_version: config.firmware_version ?? "smartqr-gate-node/2" }), signal: AbortSignal.timeout(10000) });
+      const paired = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(paired.message ?? "Pairing failed");
+      Object.assign(config, { gate_id: gateId, show_id: paired.show_id, device_token: paired.device_token, device_nonce: paired.device_nonce, device_private_key: privatePem, request_counter: 0, paired_at: new Date().toISOString() });
+      fs.writeFileSync(configPath, JSON.stringify(config, null, 2), { mode: 0o600 });
+      console.log(JSON.stringify({ paired: true, gate_id: gateId, show_id: paired.show_id, private_key_saved_on_device: true }));
+    } else if (command === "heartbeat") {
+      const response = await requestJson(`${config.api_url}/api/v1/gates/devices/${encodeURIComponent(config.gate_id)}/heartbeat`, config, "POST", { device_time: new Date().toISOString(), firmware_version: config.firmware_version ?? "smartqr-gate-node/2", mode: "online" });
+      config.device_nonce = response.device_nonce;
+      fs.writeFileSync(configPath, JSON.stringify(config, null, 2), { mode: 0o600 });
+      console.log(JSON.stringify(response));
     } else {
-      throw new Error("Usage: node gate.mjs <bootstrap|scan|scan-online|sync> --config=gate-config.json [--qr=<payload.signature>]");
+      throw new Error("Usage: node gate.mjs <pair|bootstrap|heartbeat|scan|scan-online|sync> --config=gate-config.json [--qr=<payload.signature>]");
     }
   } finally { gate.close(); }
 }

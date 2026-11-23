@@ -51,10 +51,52 @@ export class TicketVerificationService {
       if (external.isUsed) {
         return { valid: false, reason: "QR code already used" };
       }
+      if (dto.mode === "check") return { valid: true, mode: "check", type: "external_qr", qr_id: external.id, gate_id: dto.gate_id };
       return this.verifyToken(external.qrJwt, dto.gate_id, key, dto.direction);
     }
 
-    return this.verifyToken(token, dto.gate_id, key, dto.direction);
+    return this.verifyToken(token, dto.gate_id, key, dto.direction, dto.mode === "check");
+  }
+
+  async verifyInternalShowTicket(dto: ApiVerifyQrDto) {
+    const token = dto.qr_jwt ?? dto.ticket_code ?? "";
+    if (!token || token.length > 8192) throw new BadRequestException({ error: "missing_qr", message: "Ticket QR is required" });
+    if (token.length <= 512 && token.split(".").length === 2) {
+      const type = peekTokenType(token);
+      if (type === "xqr" || type === "xqd") throw new ForbiddenException({ error: "wrong_ticket_type", message: "This scanner only accepts show tickets" });
+      return this.verifyEd25519Ticket(token, dto.gate_id, null, dto.mode === "check");
+    }
+    return this.verifyInternalLegacyTicket(token, dto.gate_id, dto.mode === "check");
+  }
+
+  private async verifyInternalLegacyTicket(token: string, gateId: string, checkOnly: boolean) {
+    let tid = "unknown";
+    let showId: string | null = null;
+    let result = "rejected";
+    let reason = "Invalid QR signature";
+    try {
+      const claims = this.verifyQrJwt<{ jti: string; type?: string; show_id?: string }>(token);
+      tid = claims.jti;
+      showId = claims.show_id ?? null;
+      if (!showId || claims.type !== "ticket") throw new Error("not show ticket");
+      const ticket = await this.prisma.ticket.findFirst({ where: { jti: tid, showId }, include: { show: { select: { id: true, status: true, endAt: true } } } });
+      if (!ticket || ticket.qrJwt !== token) { reason = "Ticket not found"; throw new Error("missing"); }
+      const now = new Date();
+      if (ticket.isUsed || ticket.status !== "issued") { reason = "Ticket already used"; throw new Error("used"); }
+      if (ticket.show.status !== "ACTIVE" || ticket.show.endAt <= now) { reason = "Event ended"; throw new Error("event ended"); }
+      if (ticket.expiresAt && ticket.expiresAt <= now) { reason = "Ticket expired"; throw new Error("expired"); }
+      if (await this.prisma.revokedResource.findUnique({ where: { resourceType_jti: { resourceType: "ticket", jti: tid } } })) { reason = "Ticket revoked"; throw new Error("revoked"); }
+      if (checkOnly) { result = "checked"; reason = "check_only"; return { valid: true, mode: "check", ticket_id: ticket.id, show_id: showId, gate_id: gateId, format: "legacy" }; }
+      const claimed = await this.prisma.ticket.updateMany({ where: { id: ticket.id, status: "issued", isUsed: false, expiresAt: { gt: now } }, data: { status: "used", isUsed: true, usedAt: now, useCount: { increment: 1 } } });
+      if (!claimed.count) { reason = "Ticket already used"; throw new Error("used"); }
+      result = "accepted"; reason = "accepted";
+      return { valid: true, ticket_id: ticket.id, show_id: showId, gate_id: gateId, format: "legacy" };
+    } catch {
+      const code = reason === "Wrong event" ? "WRONG_EVENT" : reason === "Event ended" ? "EVENT_ENDED" : reason === "Ticket expired" ? "EXPIRED" : reason === "Ticket revoked" ? "REVOKED" : reason === "Ticket already used" ? "ALREADY_USED" : "INVALID_SIGNATURE";
+      return { valid: false, code, reason };
+    } finally {
+      await this.prisma.ticketScanLog.create({ data: { tid, showId, gateId, channel: "online_page", scannedAt: new Date(), result, reason } }).catch(() => undefined);
+    }
   }
 
   async verifyDevice(dto: ApiVerifyQrDto, deviceToken?: string) {
@@ -62,20 +104,22 @@ export class TicketVerificationService {
     if (!dto.gate_id?.trim()) throw new BadRequestException({ error: "missing_gate", message: "gate_id is required" });
     const token = dto.qr_jwt ?? dto.ticket_code;
     if (!token) throw new BadRequestException({ error: "missing_qr", message: "qr_jwt or ticket_code is required" });
+    // Voucher QR tokens are Ed25519-signed but belong to the online cashier flow, never gate-device ticket sync.
+    if (token.length <= 2048 && token.split(".").length === 2 && peekTokenType(token) === "voucher") throw new ForbiddenException({ error: "wrong_ticket_type", message: "Voucher QR codes cannot be used at gate devices" });
     const tokenHash = crypto.createHash("sha256").update(deviceToken).digest("hex");
     const device = await this.prisma.gateDevice.findUnique({ where: { tokenHash } });
     if (!device || device.status !== "ACTIVE" || device.gateId !== dto.gate_id) {
       throw new UnauthorizedException({ error: "gate_device_invalid", message: "Gate device is revoked or not assigned to this gate" });
     }
-    return this.verifyToken(token, dto.gate_id, { id: device.id, userId: "", showId: device.showId, scopes: ["ticket:verify"], status: "active" });
+    return this.verifyToken(token, dto.gate_id, { id: device.id, userId: "", showId: device.showId, scopes: ["ticket:verify"], status: "active" }, undefined, dto.mode === "check");
   }
 
-  private async verifyToken(token: string, gateId: string, key: ApiKeyRecord | null, direction?: string) {
+  private async verifyToken(token: string, gateId: string, key: ApiKeyRecord | null, direction?: string, checkOnly = false) {
     if (token.length <= 512 && token.split(".").length === 2) {
       // Two-part tokens are Ed25519: API-rental QR codes carry typ "xqr", everything else is a show ticket.
       const typ = peekTokenType(token);
       if (typ === "xqd") return this.verifyDynamicPass(token, gateId, key, direction);
-      return typ === "xqr" ? this.verifyEd25519External(token, gateId, key, direction) : this.verifyEd25519Ticket(token, gateId, key);
+      return typ === "xqr" ? this.verifyEd25519External(token, gateId, key, direction) : this.verifyEd25519Ticket(token, gateId, key, checkOnly);
     }
     const decoded = this.verifyQrJwt<{ jti: string; type?: string; buyer?: string; show_id?: string; resource_type?: string; resource_id?: string; customer_ref?: string }>(token);
 
@@ -115,17 +159,19 @@ export class TicketVerificationService {
     if (!this.keyCanVerifyShow(key, ticket.showId, ticket.show.ownerId)) {
       throw new ForbiddenException({ error: "show_key_mismatch", message: "This scanner key is not authorized for this show" });
     }
-    if (ticket.isUsed) return { valid: false, reason: "Ticket already used" };
+    if (ticket.isUsed || ticket.status !== "issued") return { valid: false, code: "ALREADY_USED", reason: "Ticket already used" };
     const now = new Date();
-    const marked = await this.prisma.ticket.updateMany({
-      where: { id: ticket.id, status: "issued", isUsed: false },
-      data: { status: "used", isUsed: true, usedAt: now, useCount: { increment: 1 } }
-    });
-    if (!marked.count) return { valid: false, reason: "Ticket already used" };
-    return { valid: true, ticket_id: ticket.id, show_id: ticket.showId, gate_id: gateId, buyer: decoded.buyer };
+    if (ticket.status !== "issued" || ticket.show.status !== "ACTIVE" || ticket.show.endAt <= now || (ticket.expiresAt && ticket.expiresAt <= now)) {
+      return { valid: false, code: ticket.show.status !== "ACTIVE" || ticket.show.endAt <= now ? "EVENT_ENDED" : "EXPIRED", reason: "Ticket is expired or event has ended" };
+    }
+    if (await this.prisma.revokedResource.findUnique({ where: { resourceType_jti: { resourceType: "ticket", jti: ticket.jti } } })) return { valid: false, code: "REVOKED", reason: "Ticket revoked" };
+    if (checkOnly) return { valid: true, mode: "check", ticket_id: ticket.id, show_id: ticket.showId, gate_id: gateId };
+    const marked = await this.prisma.ticket.updateMany({ where: { id: ticket.id, status: "issued", isUsed: false }, data: { status: "used", isUsed: true, usedAt: new Date(), useCount: { increment: 1 } } });
+    if (!marked.count) return { valid: false, code: "ALREADY_USED", reason: "Ticket already used" };
+    return { valid: true, ticket_id: ticket.id, show_id: ticket.showId, gate_id: gateId };
   }
 
-  private async verifyEd25519Ticket(token: string, gateId: string, key: ApiKeyRecord | null) {
+  private async verifyEd25519Ticket(token: string, gateId: string, key: ApiKeyRecord | null, checkOnly = false) {
     const pieces = token.split(".");
     let tid = "unknown";
     let eid: string | null = null;
@@ -146,20 +192,31 @@ export class TicketVerificationService {
       eid = payload.eid;
       if (payload.v !== 1 || payload.kid !== signingKey.kid || signingKey.showId !== payload.eid) { reason = "Wrong event"; throw new Error("event"); }
       if (key?.showId && key.showId !== payload.eid) { reason = "Wrong event"; throw new Error("event"); }
-      if (payload.nbf - 300 > Date.now() / 1000 || payload.exp + 300 < Date.now() / 1000) { reason = "Ticket expired or not yet valid"; throw new Error("time"); }
+      if (payload.nbf > Date.now() / 1000) { reason = "Ticket not yet valid"; throw new Error("not yet valid"); }
+      if (payload.exp <= Date.now() / 1000) { reason = "Ticket expired"; throw new Error("expired"); }
       if (await this.prisma.revokedResource.findUnique({ where: { resourceType_jti: { resourceType: "ticket", jti: payload.tid } } })) { reason = "Ticket revoked"; throw new Error("revoked"); }
-      const ticket = await this.prisma.ticket.findFirst({ where: { jti: payload.tid, showId: payload.eid }, include: { show: { select: { ownerId: true } } } });
+      const ticket = await this.prisma.ticket.findFirst({ where: { jti: payload.tid, showId: payload.eid }, include: { show: { select: { ownerId: true, status: true, endAt: true } } } });
       if (!ticket) { reason = "Ticket not found"; throw new Error("missing ticket"); }
       if (!this.keyCanVerifyShow(key, ticket.showId, ticket.show.ownerId)) { reason = "Wrong event"; throw new Error("owner"); }
-      const updated = await this.prisma.ticket.updateMany({ where: { id: ticket.id, status: "issued", isUsed: false }, data: { status: "used", isUsed: true, usedAt: new Date(), useCount: { increment: 1 } } });
+      if (ticket.status !== "issued" || ticket.isUsed) { reason = "Ticket already used"; throw new Error("used"); }
+      const now = new Date();
+      if (ticket.show.status !== "ACTIVE" || ticket.show.endAt <= now) { reason = "Event ended"; throw new Error("event ended"); }
+      if (checkOnly) {
+        result = "checked";
+        reason = "check_only";
+        return { valid: true, mode: "check", ticket_id: ticket.id, show_id: payload.eid, gate_id: gateId, tier: payload.tier };
+      }
+      const updated = await this.prisma.ticket.updateMany({ where: { id: ticket.id, status: "issued", isUsed: false, expiresAt: { gt: now } }, data: { status: "used", isUsed: true, usedAt: now, useCount: { increment: 1 } } });
       if (!updated.count) { reason = "Ticket already used"; throw new Error("used"); }
       result = "accepted";
       reason = "accepted";
       return { valid: true, ticket_id: ticket.id, show_id: payload.eid, gate_id: gateId, tier: payload.tier };
     } catch {
-      return { valid: false, reason };
+      if (reason === "Invalid signed ticket" || reason === "Ticket expired or not yet valid" || reason === "Wrong event") return { valid: false, reason };
+      const code = reason === "Ticket expired" ? "EXPIRED" : reason === "Ticket not yet valid" ? "NOT_YET_VALID" : reason === "Ticket revoked" ? "REVOKED" : reason === "Event ended" ? "EVENT_ENDED" : reason === "Ticket already used" ? "ALREADY_USED" : "INVALID_SIGNATURE";
+      return { valid: false, code, reason };
     } finally {
-      await this.prisma.ticketScanLog.create({ data: { tid, showId: eid, gateId, result, reason } }).catch(() => undefined);
+      await this.prisma.ticketScanLog.create({ data: { tid, showId: eid, gateId, channel: "online_page", scannedAt: new Date(), result, reason } }).catch(() => undefined);
     }
   }
 

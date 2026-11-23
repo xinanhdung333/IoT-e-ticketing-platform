@@ -20,10 +20,11 @@ type AdminData = {
     user?: { id: string; email: string; fullName: string | null; phone: string | null; addressLine: string | null };
     product?: { id: string; name: string; slug: string; type: string; productType: string | null };
   }>;
-  shows: Array<{ id: string; slug: string; name: string; status: string; soldTickets: number; totalTickets: number; ticketPrice: number; installationStatus: string; scannerCount: number; installationNote?: string | null; apiKeys?: Array<{ prefix: string; status: string; revokeAt?: string | null }>; gateDevices?: Array<{ gateId: string; status: string; maxOfflineMinutes: number; lastSyncAt: string | null; revokedAt: string | null }>; owner?: { email: string } }>;
+  shows: Array<{ id: string; slug: string; name: string; status: string; soldTickets: number; totalTickets: number; ticketPrice: number; installationStatus: string; scannerCount: number; offlineKeyStatus: "PENDING" | "READY" | "FAILED"; installationNote?: string | null; apiKeys?: Array<{ prefix: string; status: string; revokeAt?: string | null }>; gateDevices?: Array<{ gateId: string; status: string; maxOfflineMinutes: number; lastSyncAt: string | null; revokedAt: string | null }>; owner?: { email: string } }>;
   tickets: Array<{ id: string; status: string; quantity: number; totalAmount: number; payoutAmount: number; show: { id: string; name: string }; tickets: Array<{ id: string; jti: string; isUsed: boolean }> }>;
   scanAnomalies: { since: string; failed_attempts: number; repeated_tids: Array<{ tid: string; count: number }>; events: Array<{ tid: string | null; showId: string | null; gateId: string; scannedAt: string; result: string; reason: string | null }> } | null;
   apiKeys: Array<{ id: string; prefix: string; quota: number; userId: string; rentalId: string | null; scopes: string[]; rateLimit: number; createdAt: string; user?: { email: string }; rental?: { appName: string; plan: string } | null }>;
+  vouchers?: Array<{ id: string; name: string; description: string; status: string; discountType: string; discountValue: number | null; startsAt: string; endsAt: string; stores: Array<{ name: string; address: string }>; owner: { email: string; fullName: string | null } }>;
   staticPages: StaticPage[];
   activityLogs: Array<{
     id: string;
@@ -53,7 +54,8 @@ const tabs = [
   ["tickets", "Vé", Ticket, "Đơn vé và lượt quét"],
   ["scanAnomalies", "An ninh quét", ShieldCheck, "Quét sai, lặp và cổng lệch sự kiện"],
   ["apiKeys", "API Keys", KeyRound, "Cấp key cho cổng quét"],
-  ["users", "Users", Users, "Tài khoản hệ thống"]
+  ["users", "Users", Users, "Tài khoản hệ thống"],
+  ["vouchers", "Voucher", Ticket, "Duyệt chiến dịch voucher"]
 ] as const;
 type AdminSection = "overview" | (typeof tabs)[number][0];
 const sectionTitles: Record<AdminSection, string> = {
@@ -66,7 +68,8 @@ const sectionTitles: Record<AdminSection, string> = {
   tickets: "Vé",
   scanAnomalies: "Theo dõi bất thường quét vé",
   apiKeys: "API keys",
-  users: "Người dùng"
+  users: "Người dùng",
+  vouchers: "Duyệt chiến dịch voucher"
 };
 function formatRemaining(value: string, now = Date.now()) {
   const seconds = Math.max(0, Math.ceil((new Date(value).getTime() - now) / 1000));
@@ -184,6 +187,7 @@ export function AdminConsole({ initialTab = "overview" }: { initialTab?: AdminSe
           break;
         }
         case "users": patch = { users: await request<AdminData["users"]>("/admin/users", undefined, authToken) }; break;
+        case "vouchers": patch = { vouchers: await request<NonNullable<AdminData["vouchers"]>>("/admin/vouchers/pending", undefined, authToken) }; break;
       }
       setData((current) => ({ ...current, ...patch }));
       adminDataCache.set(cacheKey, { data: patch, expiresAt: Date.now() + ADMIN_CACHE_TTL_MS });
@@ -247,6 +251,17 @@ export function AdminConsole({ initialTab = "overview" }: { initialTab?: AdminSe
       await load(token, true);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Không thể cập nhật trạng thái show.");
+    }
+  }
+
+  async function retryOfflineKey(id: string) {
+    setMessage("");
+    try {
+      await request(`/admin/shows/${id}/offline-key/retry`, { method: "POST", body: "{}" });
+      setMessage("Đã khởi tạo khóa offline.");
+      await load(token, true);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Không thể khởi tạo khóa offline.");
     }
   }
 
@@ -444,6 +459,12 @@ export function AdminConsole({ initialTab = "overview" }: { initialTab?: AdminSe
                       </select>
                     </label>
                   </div>
+                  <div className="flex flex-wrap items-center gap-2 rounded-lg border border-zinc-200 bg-zinc-50 p-3 text-sm">
+                    <span className="font-medium">Khóa offline:</span>
+                    <span className={`rounded-md border px-2 py-1 text-xs font-semibold ${show.offlineKeyStatus === "READY" ? "border-emerald-200 bg-emerald-50 text-emerald-800" : show.offlineKeyStatus === "FAILED" ? "border-red-200 bg-red-50 text-red-800" : "border-amber-200 bg-amber-50 text-amber-900"}`}>{show.offlineKeyStatus}</span>
+                    {show.offlineKeyStatus !== "READY" && <button type="button" className="btn btn-secondary text-xs" onClick={() => void retryOfflineKey(show.id)}>Thử lại khởi tạo khóa</button>}
+                    {show.offlineKeyStatus !== "READY" && <span className="text-xs text-zinc-600">Chưa thể duyệt show.</span>}
+                  </div>
                   <form action={(formData) => updateShowInstallation(show.id, formData)} className="grid gap-3 sm:grid-cols-2 xl:grid-cols-[180px_160px_minmax(220px,1fr)_auto]">
                     <label className="grid gap-1 text-xs font-semibold text-zinc-600">Trạng thái lắp đặt
                       <select name="installationStatus" className="field" defaultValue={show.installationStatus}>
@@ -538,6 +559,7 @@ export function AdminConsole({ initialTab = "overview" }: { initialTab?: AdminSe
             </section>
           )}
           {tab === "users" && <SimpleTable rows={data.users.map((user) => [user.email, user.role, new Date(user.createdAt).toLocaleString("vi-VN"), user.id])} />}
+          {tab === "vouchers" && <section className="space-y-3">{(data.vouchers ?? []).map(campaign => <article key={campaign.id} className="rounded-lg border border-zinc-200 bg-white p-4"><div className="flex flex-wrap items-start justify-between gap-4"><div><h2 className="font-semibold">{campaign.name}</h2><p className="text-sm text-zinc-600">{campaign.owner.fullName || campaign.owner.email} · {campaign.discountType} {campaign.discountValue ?? "quà tặng"}</p><p className="mt-2 text-sm">{campaign.description}</p><p className="mt-2 text-xs text-zinc-500">{campaign.stores.map(store => `${store.name}: ${store.address}`).join(" · ")} · {new Date(campaign.startsAt).toLocaleString("vi-VN")} – {new Date(campaign.endsAt).toLocaleString("vi-VN")}</p></div><div className="flex gap-2"><button onClick={async () => { try { await request(`/admin/vouchers/${campaign.id}/review`, { method: "POST", body: JSON.stringify({ approved: true }) }); await load(token, true); setMessage("Đã duyệt chiến dịch voucher."); } catch (error) { setMessage(error instanceof Error ? error.message : "Không duyệt được chiến dịch."); } }} className="rounded-lg bg-zinc-950 px-3 py-2 text-sm text-white">Duyệt</button><button onClick={async () => { try { await request(`/admin/vouchers/${campaign.id}/review`, { method: "POST", body: JSON.stringify({ approved: false }) }); await load(token, true); setMessage("Đã từ chối chiến dịch voucher."); } catch (error) { setMessage(error instanceof Error ? error.message : "Không từ chối được chiến dịch."); } }} className="rounded-lg border border-zinc-300 px-3 py-2 text-sm">Từ chối</button></div></div></article>)}{!data.vouchers?.length && <p className="rounded-lg border border-zinc-200 p-6 text-sm text-zinc-500">Không có chiến dịch chờ duyệt.</p>}</section>}
         </div>
       </section>
     </AdminShell>

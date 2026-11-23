@@ -56,7 +56,7 @@ export class ShowTicketSignerService extends Signer {
     privateDer.fill(0);
     const nbf = Math.floor(Date.now() / 1000);
     const expiry = show.endAt ?? show.startAt;
-    const payload: Payload = { v: 1, kid: key.kid, tid: crypto.randomBytes(16).toString("base64url"), eid: showId, tier, nbf, exp: Math.floor((expiry.getTime() + 86400000) / 1000) };
+    const payload: Payload = { v: 1, kid: key.kid, tid: crypto.randomBytes(16).toString("base64url"), eid: showId, tier, nbf, exp: Math.floor(expiry.getTime() / 1000) };
     const bytes = Buffer.from(JSON.stringify(payload));
     const sig = crypto.sign(null, Buffer.concat([Buffer.from("TICKET-v1|"), bytes]), privateKey);
     const token = `${bytes.toString("base64url")}.${sig.toString("base64url")}`;

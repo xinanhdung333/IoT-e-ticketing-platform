@@ -5,13 +5,14 @@ import { PrismaService } from "./prisma.service";
 import { WebhookDeliveryService } from "./webhook-delivery.service";
 import { NotificationDeliveryService } from "./notification-delivery.service";
 import { SystemSettingsService } from "./system-settings.service";
+import { PlatformService } from "./platform.service";
 
 @Injectable()
 export class ApiMaintenanceService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(ApiMaintenanceService.name);
   private timer: ReturnType<typeof setInterval> | undefined;
 
-  constructor(private readonly prisma: PrismaService, private readonly webhooks: WebhookDeliveryService, private readonly auth: AuthService, private readonly notifications: NotificationDeliveryService, private readonly settings: SystemSettingsService) {}
+  constructor(private readonly prisma: PrismaService, private readonly webhooks: WebhookDeliveryService, private readonly auth: AuthService, private readonly notifications: NotificationDeliveryService, private readonly settings: SystemSettingsService, private readonly platform: PlatformService) {}
 
   onModuleInit() {
     if (process.env.API_JOBS_DISABLED === "true") return;
@@ -24,7 +25,7 @@ export class ApiMaintenanceService implements OnModuleInit, OnModuleDestroy {
   }
 
   async tick(now = new Date()) {
-    const [webhooks, notifications, expired, quota, anomalies, rotation, samples, cleanup] = await Promise.all([
+    const [webhooks, notifications, expired, quota, anomalies, rotation, samples, forfeited, ended, offlineKeyRetries, cleanup] = await Promise.all([
       this.webhooks.processDue(now),
       this.notifications.processDue(now),
       this.enqueueExpiredQr(now),
@@ -33,9 +34,31 @@ export class ApiMaintenanceService implements OnModuleInit, OnModuleDestroy {
       this.maintainRotatedKeys(now),
       this.sampleStatus(now),
       this.forfeitUnpaidRentals(now),
+      this.prisma.show.updateMany({ where: { status: { in: ["ACTIVE", "DRAFT"] }, endAt: { lte: now } }, data: { status: "ENDED" } }).then(result => result.count),
+      this.retryOfflineKeys(now),
       this.cleanupOldRows(now)
     ]);
-    return { webhooks, notifications, expired, quota, anomalies, rotation, samples, cleanup };
+    return { webhooks, notifications, expired, quota, anomalies, rotation, samples, forfeited, ended, offlineKeyRetries, cleanup };
+  }
+
+  private async retryOfflineKeys(now: Date) {
+    const cutoff = new Date(now.getTime() - 60_000);
+    const shows = await this.prisma.show.findMany({
+      where: { offlineKeyStatus: { in: ["PENDING", "FAILED"] }, updatedAt: { lte: cutoff } },
+      select: { id: true },
+      orderBy: { updatedAt: "asc" },
+      take: 10
+    });
+    let ready = 0;
+    for (const show of shows) {
+      try {
+        await this.platform.retryShowOfflineKey(show.id);
+        ready += 1;
+      } catch (error) {
+        this.logger.warn(`Offline key retry failed for show ${show.id}: ${error instanceof Error ? error.message : "unknown error"}`);
+      }
+    }
+    return { attempted: shows.length, ready };
   }
 
   private async forfeitUnpaidRentals(now: Date) {

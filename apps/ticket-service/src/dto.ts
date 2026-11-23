@@ -20,4 +20,9 @@ export class ApiVerifyQrDto {
   @IsOptional()
   @IsIn(["in", "out"])
   direction?: "in" | "out";
+
+  /** A non-consuming validation pass used when a guard only needs to inspect a ticket. */
+  @IsOptional()
+  @IsIn(["check", "consume"])
+  mode?: "check" | "consume";
 }

@@ -1,4 +1,4 @@
-import { IsArray, IsBoolean, IsEmail, IsIn, IsInt, IsNotEmpty, IsObject, IsOptional, IsString, MaxLength, Min, MinLength } from "class-validator";
+import { IsArray, IsBoolean, IsEmail, IsIn, IsInt, IsNotEmpty, IsObject, IsOptional, IsString, Matches, Max, MaxLength, Min, MinLength } from "class-validator";
 
 export class RegisterDto {
   @IsEmail() email!: string;
@@ -86,26 +86,38 @@ export class UpdateApiKeyScopesDto {
 }
 
 export class ShowDto {
-  @IsString() @IsNotEmpty() name!: string;
-  @IsOptional() @IsString() banner?: string;
-  @IsString() theme_color!: string;
-  @IsString() location!: string;
+  @IsString() @MinLength(2) @MaxLength(100) name!: string;
+  @IsOptional() @IsString() @MaxLength(2_100_000) banner?: string;
+  @IsString() @Matches(/^#[0-9a-f]{6}$/i) theme_color!: string;
+  @IsString() @MinLength(2) @MaxLength(180) location!: string;
   @IsString() start_at!: string;
-  @IsOptional() @IsString() end_at?: string;
-  @IsInt() @Min(1000) ticket_price!: number;
-  @IsInt() @Min(1) total_tickets!: number;
-  @IsOptional() @IsString() description?: string;
-  @IsObject()
-  payout_account!: Record<string, unknown>;
+  @IsString() end_at!: string;
+  @IsOptional() @IsString() sale_start_at?: string | null;
+  @IsOptional() @IsString() sale_end_at?: string | null;
+  /** @deprecated Legacy read compatibility; ignored when creating new shows. */
+  @IsOptional() @IsString() promo_start_at?: string | null;
+  /** @deprecated Legacy read compatibility; ignored when creating new shows. */
+  @IsOptional() @IsString() promo_end_at?: string | null;
+  @IsInt() @Min(0) @Max(1_000_000_000) ticket_price!: number;
+  @IsInt() @Min(1) @Max(1_000_000) total_tickets!: number;
+  @IsOptional() @IsString() @MinLength(10) @MaxLength(600) description?: string;
+  @IsOptional() @IsObject() landing_content?: Record<string, unknown>;
+  @IsOptional() @IsObject()
+  payout_account?: Record<string, unknown>;
+}
+
+export class UpdateShowBannerDto {
+  @IsString() @MinLength(1) @MaxLength(2_100_000) banner!: string;
 }
 
 export class BuyTicketDto {
-  @IsString() buyer_name!: string;
-  @IsEmail() buyer_email!: string;
-  @IsString() @IsNotEmpty() buyer_phone!: string;
-  @IsOptional() @IsString() buyer_note?: string;
-  @IsInt() @Min(1) quantity!: number;
+  @IsString() @MinLength(2) @MaxLength(120) buyer_name!: string;
+  @IsEmail() @MaxLength(254) buyer_email!: string;
+  @IsString() @IsNotEmpty() @Matches(/^[0-9+().\-\s]{9,20}$/) buyer_phone!: string;
+  @IsOptional() @IsString() @MaxLength(500) buyer_note?: string;
+  @IsInt() @Min(1) @Max(10) quantity!: number;
   @IsOptional() @IsIn(["payos_demo", "momo"]) payment_method?: "payos_demo" | "momo";
+  @IsOptional() @IsString() @Matches(/^[a-z0-9-]{1,40}$/) ticket_tier?: string;
 }
 
 export class PayosWebhookDto {

@@ -1,0 +1,2 @@
+ALTER TABLE "shows"
+  ADD COLUMN "offline_key_status" TEXT NOT NULL DEFAULT 'PENDING';

@@ -1,4 +1,4 @@
-import { Reveal } from "@/components/reveal";
+﻿import { Reveal } from "@/components/reveal";
 import { RequireLogin } from "@/components/require-login";
 import { ShowForm } from "./show-form";
 
@@ -7,8 +7,8 @@ export default function CreateShowPage() {
     <RequireLogin>
       <main className="shell py-16 md:py-24">
       <Reveal>
-        <h1 className="text-4xl font-semibold tracking-tight md:text-6xl">Tạo show white-label</h1>
-        <p className="mt-4 max-w-2xl text-zinc-600">Nhập thông tin show, banner, màu chủ đạo, giá vé và STK demo để có link /e/[slug].</p>
+        <h1 className="text-4xl font-semibold tracking-tight md:text-6xl">Tạo show</h1>
+        <p className="mt-4 max-w-2xl text-zinc-600">Chọn Show / sự kiện hoặc Vé miễn phí, tùy chỉnh trang public và cấu hình phát hành mã QR.</p>
       </Reveal>
       <div className="mt-10">
         <ShowForm />

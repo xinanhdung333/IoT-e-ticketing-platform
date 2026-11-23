@@ -16,6 +16,28 @@ html.dark {
 
 html {
   scroll-behavior: smooth;
+  scroll-padding-top: 24px;
+}
+
+@keyframes event-hero-drift {
+  from { transform: scale(1.02) translate3d(0, 0, 0); }
+  to { transform: scale(1.08) translate3d(0, -1.2%, 0); }
+}
+
+@keyframes event-enter {
+  from { opacity: 0; transform: translate3d(0, 14px, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; scroll-behavior: auto !important; }
+}
+
+.event-grid {
+  background-image: linear-gradient(rgb(255 255 255 / 0.065) 1px, transparent 1px), linear-gradient(90deg, rgb(255 255 255 / 0.065) 1px, transparent 1px);
+  background-size: 64px 64px;
+  mask-image: linear-gradient(90deg, #000, transparent 85%);
 }
 
 body {
@@ -344,7 +366,7 @@ select {
 }
 
 .btn-primary {
-  background: #18181b;
+  background: var(--event-accent, #18181b);
   color: white;
 }
 

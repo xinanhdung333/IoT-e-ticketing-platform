@@ -1,6 +1,7 @@
 ﻿.next/
 .next-dev/
 **/.next-dev/
+**/.next-online/
 **/fetch-cache/
 node_modules/
 dist/

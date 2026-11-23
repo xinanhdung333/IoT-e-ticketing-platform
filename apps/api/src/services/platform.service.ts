@@ -17,6 +17,7 @@ import { RealtimeGateway } from "./realtime.gateway";
 import { parseCallbackUrl } from "./safe-http";
 import { SystemSettingsService } from "./system-settings.service";
 import { Signer } from "./show-ticket-signer.service";
+import { getShowTicketPrice, isLegacyPromotion, validateEventTimes, validateStandardShowHasPaidTier } from "@smartqr/event-time-validation";
 
 const INSTALL_FEE = 300000;
 const PLATFORM_FEE_RATE = 0.05;
@@ -25,6 +26,136 @@ const API_PLAN_QUOTAS = { starter: 5000, business: 30000 };
 const API_PUBLIC_URL = process.env.API_PUBLIC_URL ?? `http://localhost:${process.env.PORT ?? 4000}`;
 const GATE_USED_TTL_SECONDS = 60 * 60 * 24 * 400;
 const TICKET_RESERVATION_MINUTES = 10;
+const FREE_TICKET_ACCESS_SECONDS = 365 * 24 * 60 * 60;
+const FREE_TICKET_CONTACT_LIMIT = 4;
+
+function ticketAccessSignature(orderId: string, expires: number) {
+  const secret = process.env.PAYMENT_LINK_SECRET ?? (process.env.NODE_ENV === "production" ? "" : "payment-link-dev-secret");
+  if (!secret) throw new Error("PAYMENT_LINK_SECRET is required");
+  return crypto.createHmac("sha256", secret).update(`free-ticket.${orderId}.${expires}`).digest("hex");
+}
+
+function freeTicketAccessUrl(orderId: string, showEndsAt: Date) {
+  const expires = Math.floor((showEndsAt.getTime() + FREE_TICKET_ACCESS_SECONDS * 1000) / 1000);
+  const query = new URLSearchParams({ order_id: orderId, kind: "ticket", free: "1", expires: String(expires), signature: ticketAccessSignature(orderId, expires) });
+  return `${process.env.WEB_ORIGIN ?? "http://localhost:3000"}/thanh-toan-demo?${query}`;
+}
+
+
+function normalizeFreeEmail(value: string) {
+  const email = value.trim().toLowerCase();
+  const [local, domain] = email.split("@");
+  return domain === "gmail.com" || domain === "googlemail.com" ? `${local.split("+")[0].replace(/\./g, "")}@gmail.com` : email;
+}
+
+function normalizeFreePhone(value: string) {
+  const digits = value.replace(/\D/g, "");
+  if (digits.startsWith("00")) return `+${digits.slice(2)}`;
+  if (digits.startsWith("84")) return `+${digits}`;
+  if (digits.startsWith("0")) return `+84${digits.slice(1)}`;
+  return `+${digits}`;
+}
+
+function isValidEventImage(value: unknown): value is string {
+  if (typeof value !== "string" || value.length > 2_100_000) return false;
+  if (/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(value)) return true;
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" || url.protocol === "http:";
+  } catch {
+    return false;
+  }
+}
+
+function toPublicLandingContent(value: Prisma.JsonValue | null) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const source = value as Record<string, unknown>;
+  const content: Record<string, unknown> = {};
+  // @deprecated Keep reading the historical promotion model for existing shows.
+  if (source.ticketModel === "show" || source.ticketModel === "promotion" || source.ticketModel === "free") content.ticketModel = source.ticketModel;
+  // @deprecated Historical promotion landing content remains visible to buyers.
+  if (source.ticketModel === "promotion" && typeof source.promotionDescription === "string") content.promotionDescription = source.promotionDescription.slice(0, 240);
+  if (Array.isArray(source.banners)) content.banners = source.banners.filter(isValidEventImage).slice(0, 5);
+  if (typeof source.heroOverlay === "number" && Number.isFinite(source.heroOverlay)) content.heroOverlay = Math.min(80, Math.max(15, source.heroOverlay));
+  if (Array.isArray(source.highlights)) content.highlights = source.highlights
+    .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === "object" && !Array.isArray(item))
+    .filter(item => typeof item.title === "string" && typeof item.description === "string")
+    .slice(0, 4)
+    .map(item => ({ title: (item.title as string).slice(0, 80), description: (item.description as string).slice(0, 180) }));
+  for (const [key, limit] of [["lineup", 1000], ["organizer", 180], ["ctaLabel", 40], ["heroTagline", 100], ["experienceTitle", 80], ["galleryTitle", 80], ["ticketSectionTitle", 80]] as const) {
+    if (typeof source[key] === "string") content[key] = (source[key] as string).slice(0, limit);
+  }
+  if (Array.isArray(source.ticketTiers)) content.ticketTiers = source.ticketTiers
+    .filter((tier): tier is Record<string, unknown> => Boolean(tier) && typeof tier === "object" && !Array.isArray(tier))
+    .filter(tier => typeof tier.id === "string" && typeof tier.name === "string" && Number.isSafeInteger(Number(tier.price)) && Number(tier.price) >= 0)
+    .slice(0, 6)
+    .map(tier => ({
+      id: (tier.id as string).slice(0, 40),
+      name: (tier.name as string).slice(0, 40),
+      price: tier.price,
+      ...(source.ticketModel !== "promotion" && Number.isSafeInteger(Number(tier.originalPrice)) && Number(tier.originalPrice) > Number(tier.price) ? { originalPrice: Number(tier.originalPrice) } : {}),
+      ...(typeof tier.badge === "string" ? { badge: tier.badge.slice(0, 50) } : {}),
+      benefits: Array.isArray(tier.benefits) ? tier.benefits.filter((benefit): benefit is string => typeof benefit === "string").slice(0, 8).map(benefit => benefit.slice(0, 120)) : []
+    }));
+  return content;
+}
+
+function validateShowContent(dto: ShowDto) {
+  const name = dto.name.trim();
+  const description = (dto.description ?? "").trim();
+  const location = dto.location.trim();
+  const payoutAccount = dto.payout_account?.account;
+  if (name.length < 2 || name.length > 100) throw new BadRequestException("Show name must contain 2 to 100 characters");
+  if (description.length < 10 || description.length > 600) throw new BadRequestException("Description must contain 10 to 600 characters");
+  if (location.length < 2 || location.length > 180) throw new BadRequestException("Location must contain 2 to 180 characters");
+  if (!/^#[0-9a-f]{6}$/i.test(dto.theme_color)) throw new BadRequestException("Theme color must be a six-digit hex color");
+  if (!Number.isSafeInteger(dto.ticket_price) || dto.ticket_price < 0 || dto.ticket_price > 1_000_000_000) throw new BadRequestException("Ticket price is outside the allowed range");
+  if (!Number.isSafeInteger(dto.total_tickets) || dto.total_tickets < 1 || dto.total_tickets > 1_000_000) throw new BadRequestException("Ticket quantity is outside the allowed range");
+  const landing = dto.landing_content ?? {};
+  const serializedLength = JSON.stringify(landing).length + (dto.banner?.length ?? 0);
+  if (serializedLength > 7_500_000) throw new BadRequestException("Show content and images exceed the upload size limit");
+  if (dto.banner && !isValidEventImage(dto.banner)) throw new BadRequestException("Banner must be an HTTP(S) image URL or PNG, JPG, or WebP image");
+  if (landing.banners !== undefined) {
+    if (!Array.isArray(landing.banners) || landing.banners.length > 5 || landing.banners.some(image => !isValidEventImage(image))) throw new BadRequestException("A show can have up to 5 valid banner images");
+  }
+  if (landing.heroOverlay !== undefined && (typeof landing.heroOverlay !== "number" || !Number.isInteger(landing.heroOverlay) || landing.heroOverlay < 15 || landing.heroOverlay > 80)) throw new BadRequestException("Hero overlay must be between 15 and 80 percent");
+  if (landing.highlights !== undefined) {
+    if (!Array.isArray(landing.highlights) || landing.highlights.length > 4 || landing.highlights.some(item => {
+      if (!item || typeof item !== "object" || Array.isArray(item)) return true;
+      const highlight = item as Record<string, unknown>;
+      return typeof highlight.title !== "string" || highlight.title.length > 80 || typeof highlight.description !== "string" || highlight.description.length > 180;
+    })) throw new BadRequestException("Show highlights are invalid or exceed their limits");
+  }
+  for (const [field, limit] of [["promotionDescription", 240], ["lineup", 1000], ["organizer", 180], ["ctaLabel", 40], ["heroTagline", 100], ["experienceTitle", 80], ["galleryTitle", 80], ["ticketSectionTitle", 80]] as const) {
+    const value = landing[field];
+    if (value !== undefined && (typeof value !== "string" || value.length > limit)) throw new BadRequestException(`${field} is invalid or too long`);
+  }
+  if (landing.ticketModel !== undefined && !["show", "free"].includes(String(landing.ticketModel))) throw new BadRequestException("Ticket model is invalid");
+  if (landing.ticketModel !== undefined && !Array.isArray(landing.ticketTiers)) throw new BadRequestException("Selected ticket models require at least one ticket tier");
+  if (landing.ticketTiers !== undefined) {
+    if (!Array.isArray(landing.ticketTiers) || landing.ticketTiers.length < 1 || landing.ticketTiers.length > 6) throw new BadRequestException("A show must have 1 to 6 ticket tiers");
+    const ids = new Set<string>();
+    for (const tier of landing.ticketTiers) {
+      if (!tier || typeof tier !== "object" || Array.isArray(tier)) throw new BadRequestException("Ticket tier is invalid");
+      const item = tier as Record<string, unknown>;
+      if (typeof item.id !== "string" || !/^[a-z0-9-]{1,40}$/.test(item.id) || ids.has(item.id)) throw new BadRequestException("Ticket tier IDs must be unique lowercase identifiers");
+      ids.add(item.id);
+      if (typeof item.name !== "string" || item.name.trim().length < 1 || item.name.length > 40) throw new BadRequestException("Ticket tier name must contain 1 to 40 characters");
+      if (typeof item.price !== "number" || !Number.isSafeInteger(item.price) || item.price < 0 || item.price > 1_000_000_000) throw new BadRequestException("Ticket tier price is outside the allowed range");
+      if (item.originalPrice !== undefined && (typeof item.originalPrice !== "number" || !Number.isSafeInteger(item.originalPrice) || item.originalPrice <= item.price || item.originalPrice > 1_000_000_000)) throw new BadRequestException("Ticket tier original price must exceed its sale price");
+      if (item.badge !== undefined && (typeof item.badge !== "string" || item.badge.length > 50)) throw new BadRequestException("Ticket tier badge is too long");
+      if (!Array.isArray(item.benefits) || item.benefits.length > 8 || item.benefits.some(benefit => typeof benefit !== "string" || benefit.length > 120)) throw new BadRequestException("Ticket tier benefits are invalid");
+    }
+    const model = landing.ticketModel;
+    const ticketTiers = landing.ticketTiers as Array<Record<string, unknown>>;
+    if (model === "free" && (dto.ticket_price !== 0 || ticketTiers.some(tier => tier.price !== 0 || tier.originalPrice !== undefined))) throw new BadRequestException("Free ticket campaigns must have zero-priced tiers without original prices");
+    if (model !== undefined && ticketTiers[0] && ticketTiers[0].price !== dto.ticket_price) throw new BadRequestException("Default ticket price must match the first ticket tier");
+  }
+  const paidTierValidation = validateStandardShowHasPaidTier((landing.ticketModel ?? "show") as "show" | "free", Array.isArray(landing.ticketTiers) ? landing.ticketTiers as Array<{ price?: unknown }> : undefined);
+  if (!paidTierValidation.valid) throw new BadRequestException({ errors: paidTierValidation.errors });
+  const hasPaidTicket = dto.ticket_price > 0 || (Array.isArray(landing.ticketTiers) && landing.ticketTiers.some((tier: unknown) => Boolean(tier) && typeof tier === "object" && Number((tier as Record<string, unknown>).price) > 0));
+  if (hasPaidTicket && (typeof payoutAccount !== "string" || !/^\d{6,20}$/.test(payoutAccount.trim()))) throw new BadRequestException("Demo payout account must contain 6 to 20 digits");
+}
 
 @Injectable()
 export class PlatformService {
@@ -64,7 +195,7 @@ export class PlatformService {
 
   googleLoginUrl() {
     const clientId = process.env.GOOGLE_CLIENT_ID;
-    if (!clientId) throw new BadRequestException("Google OAuth chưa được cấu hình");
+    if (!clientId) throw new BadRequestException("Google OAuth chÆ°a Ä‘Æ°á»£c cáº¥u hÃ¬nh");
     const redirectUri = process.env.GOOGLE_REDIRECT_URI ?? `${API_PUBLIC_URL}/auth/google/callback`;
     return `https://accounts.google.com/o/oauth2/v2/auth?client_id=${encodeURIComponent(clientId)}&redirect_uri=${encodeURIComponent(redirectUri)}&response_type=code&scope=${encodeURIComponent("openid email profile")}&access_type=offline&prompt=select_account`;
   }
@@ -72,14 +203,14 @@ export class PlatformService {
   async googleCallback(code: string) {
     const clientId = process.env.GOOGLE_CLIENT_ID; const clientSecret = process.env.GOOGLE_CLIENT_SECRET;
     const redirectUri = process.env.GOOGLE_REDIRECT_URI ?? `${API_PUBLIC_URL}/auth/google/callback`;
-    if (!clientId || !clientSecret) throw new BadRequestException("Thiếu GOOGLE_CLIENT_ID hoặc GOOGLE_CLIENT_SECRET");
+    if (!clientId || !clientSecret) throw new BadRequestException("Thiáº¿u GOOGLE_CLIENT_ID hoáº·c GOOGLE_CLIENT_SECRET");
     const tokenResponse = await fetch("https://oauth2.googleapis.com/token", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ code, client_id: clientId, client_secret: clientSecret, redirect_uri: redirectUri, grant_type: "authorization_code" }) });
-    if (!tokenResponse.ok) throw new UnauthorizedException("Không thể xác thực Google");
-    const tokens = await tokenResponse.json() as { access_token?: string }; if (!tokens.access_token) throw new UnauthorizedException("Google không trả về access token");
+    if (!tokenResponse.ok) throw new UnauthorizedException("KhÃ´ng thá»ƒ xÃ¡c thá»±c Google");
+    const tokens = await tokenResponse.json() as { access_token?: string }; if (!tokens.access_token) throw new UnauthorizedException("Google khÃ´ng tráº£ vá» access token");
     const response = await fetch("https://openidconnect.googleapis.com/v1/userinfo", { headers: { Authorization: `Bearer ${tokens.access_token}` } });
-    if (!response.ok) throw new UnauthorizedException("Không lấy được thông tin tài khoản Google");
+    if (!response.ok) throw new UnauthorizedException("KhÃ´ng láº¥y Ä‘Æ°á»£c thÃ´ng tin tÃ i khoáº£n Google");
     const profile = await response.json() as { email?: string; name?: string; picture?: string; email_verified?: boolean };
-    if (!profile.email || profile.email_verified === false) throw new UnauthorizedException("Email Google chưa được xác thực");
+    if (!profile.email || profile.email_verified === false) throw new UnauthorizedException("Email Google chÆ°a Ä‘Æ°á»£c xÃ¡c thá»±c");
     const email = profile.email.toLowerCase().trim();
     const user = await this.prisma.user.upsert({ where: { email }, update: { ...(profile.name ? { fullName: profile.name } : {}), ...(profile.picture ? { avatarUrl: profile.picture } : {}) }, create: { email, passwordHash: await this.auth.hashPassword(crypto.randomBytes(32).toString("hex")), fullName: profile.name, avatarUrl: profile.picture, role: UserRole.CUSTOMER }, select: { id: true, email: true, role: true } });
     return { user: this.authUser(user), access_token: await this.auth.signJwt({ sub: user.id, email: user.email, role: user.role }, 60 * 60 * 24) };
@@ -89,7 +220,7 @@ export class PlatformService {
     const email = dto.email.toLowerCase().trim();
     const user = await this.prisma.user.findUnique({ where: { email } });
     if (!user) {
-      return { success: true, message: "Nếu địa chỉ email tồn tại trong hệ thống, hướng dẫn khôi phục mật khẩu đã được gửi đến hộp thư của bạn." };
+      return { success: true, message: "Náº¿u Ä‘á»‹a chá»‰ email tá»“n táº¡i trong há»‡ thá»‘ng, hÆ°á»›ng dáº«n khÃ´i phá»¥c máº­t kháº©u Ä‘Ã£ Ä‘Æ°á»£c gá»­i Ä‘áº¿n há»™p thÆ° cá»§a báº¡n." };
     }
     const token = crypto.randomBytes(32).toString("hex");
     const otp = Math.floor(100000 + Math.random() * 900000).toString();
@@ -98,7 +229,7 @@ export class PlatformService {
     await this.redis.set(`auth:reset:otp:${email}`, JSON.stringify({ token, otp, userId: user.id }), ttlSeconds);
 
     await this.mail.sendPasswordResetEmail(user.email, token, otp);
-    return { success: true, message: "Đã gửi liên kết và mã xác thực đặt lại mật khẩu đến email của bạn." };
+    return { success: true, message: "ÄÃ£ gá»­i liÃªn káº¿t vÃ  mÃ£ xÃ¡c thá»±c Ä‘áº·t láº¡i máº­t kháº©u Ä‘áº¿n email cá»§a báº¡n." };
   }
 
   async verifyResetToken(dto: VerifyResetTokenDto) {
@@ -119,7 +250,7 @@ export class PlatformService {
         }
       }
     }
-    throw new BadRequestException("Mã xác thực hoặc liên kết khôi phục không hợp lệ hoặc đã hết hạn (15 phút).");
+    throw new BadRequestException("MÃ£ xÃ¡c thá»±c hoáº·c liÃªn káº¿t khÃ´i phá»¥c khÃ´ng há»£p lá»‡ hoáº·c Ä‘Ã£ háº¿t háº¡n (15 phÃºt).");
   }
 
   async resetPassword(dto: ResetPasswordDto) {
@@ -148,7 +279,7 @@ export class PlatformService {
     }
 
     if (!targetUserId) {
-      throw new BadRequestException("Mã xác thực hoặc liên kết khôi phục không hợp lệ hoặc đã hết hạn (15 phút).");
+      throw new BadRequestException("MÃ£ xÃ¡c thá»±c hoáº·c liÃªn káº¿t khÃ´i phá»¥c khÃ´ng há»£p lá»‡ hoáº·c Ä‘Ã£ háº¿t háº¡n (15 phÃºt).");
     }
 
     const passwordHash = await this.auth.hashPassword(dto.password);
@@ -164,7 +295,7 @@ export class PlatformService {
       void this.mail.sendPasswordChangedSuccessEmail(targetEmail);
     }
 
-    return { success: true, message: "Mật khẩu của bạn đã được cập nhật thành công. Vui lòng đăng nhập với mật khẩu mới." };
+    return { success: true, message: "Máº­t kháº©u cá»§a báº¡n Ä‘Ã£ Ä‘Æ°á»£c cáº­p nháº­t thÃ nh cÃ´ng. Vui lÃ²ng Ä‘Äƒng nháº­p vá»›i máº­t kháº©u má»›i." };
   }
 
   async me(token: string) {
@@ -260,7 +391,7 @@ export class PlatformService {
     const isRent = dto.type === "rent";
     const startDate = isRent ? new Date(`${dto.start_date ?? ""}T00:00:00.000Z`) : null;
     if (isRent && (!dto.start_date || !startDate || Number.isNaN(startDate.getTime()) || startDate <= new Date())) {
-      throw new BadRequestException("Ngày bắt đầu thuê phải là ngày trong tương lai");
+      throw new BadRequestException("NgÃ y báº¯t Ä‘áº§u thuÃª pháº£i lÃ  ngÃ y trong tÆ°Æ¡ng lai");
     }
     if (isRent && ![1, 3, 12].includes(dto.duration)) throw new BadRequestException("Duration must be 1, 3, or 12 months");
     const depositPercent = isRent ? 10 : 0;
@@ -360,10 +491,10 @@ export class PlatformService {
     const configuredBank = process.env.PAYOS_RECEIVER_BANK_NAME?.trim();
     const configuredAccountNumber = process.env.PAYOS_RECEIVER_ACCOUNT_NUMBER?.trim();
     if (Boolean(configuredBank) !== Boolean(configuredAccountNumber)) {
-      throw new BadRequestException({ error: "payment_receiver_not_configured", message: "Cần cấu hình đồng thời PAYOS_RECEIVER_BANK_NAME và PAYOS_RECEIVER_ACCOUNT_NUMBER." });
+      throw new BadRequestException({ error: "payment_receiver_not_configured", message: "Cáº§n cáº¥u hÃ¬nh Ä‘á»“ng thá»i PAYOS_RECEIVER_BANK_NAME vÃ  PAYOS_RECEIVER_ACCOUNT_NUMBER." });
     }
     if (!configuredBank || !configuredAccountNumber) {
-      throw new BadRequestException({ error: "payment_receiver_not_configured", message: "Cần cấu hình PAYOS_RECEIVER_BANK_NAME và PAYOS_RECEIVER_ACCOUNT_NUMBER trong apps/api/.env để tạo mã VietQR." });
+      throw new BadRequestException({ error: "payment_receiver_not_configured", message: "Cáº§n cáº¥u hÃ¬nh PAYOS_RECEIVER_BANK_NAME vÃ  PAYOS_RECEIVER_ACCOUNT_NUMBER trong apps/api/.env Ä‘á»ƒ táº¡o mÃ£ VietQR." });
     }
 
     return this.payos.createVietQrImage({
@@ -405,35 +536,88 @@ export class PlatformService {
   }
 
   async createShow(dto: ShowDto, userId: string) {
-    const slug = await this.uniqueSlug(dto.name);
+    if (dto.landing_content?.ticketModel === "promotion") {
+      throw new BadRequestException("Vé khuyến mãi đã chuyển sang mục Chiến dịch voucher.");
+    }
+    const tiers = Array.isArray(dto.landing_content?.ticketTiers) ? dto.landing_content.ticketTiers as Array<Record<string, unknown>> : [];
+    const timeValidation = validateEventTimes({
+      startAt: dto.start_at,
+      endAt: dto.end_at,
+      saleStartAt: dto.sale_start_at,
+      saleEndAt: dto.sale_end_at,
+      ticketModel: dto.landing_content?.ticketModel as "show" | "free" | undefined
+    });
+    if (!timeValidation.valid) throw new BadRequestException({ errors: timeValidation.errors });
+    validateShowContent(dto);
+    const name = dto.name.trim();
+    const description = (dto.description ?? "").trim();
+    const location = dto.location.trim();
+    const slug = await this.uniqueSlug(name);
     const show = await this.prisma.show.create({
       data: {
         ownerId: userId,
         slug,
-        name: dto.name,
-        description: dto.description ?? "",
+        name,
+        description,
         bannerUrl: dto.banner || "https://images.unsplash.com/photo-1540039155733-5bb30b53aa14?auto=format&fit=crop&w=1600&q=80",
+        landingContent: (dto.landing_content ?? undefined) as Prisma.InputJsonValue | undefined,
         themeColor: dto.theme_color,
-        location: dto.location,
+        location,
         startAt: new Date(dto.start_at),
-        endAt: dto.end_at ? new Date(dto.end_at) : null,
+        endAt: new Date(dto.end_at),
+        saleStartAt: dto.sale_start_at ? new Date(dto.sale_start_at) : null,
+        saleEndAt: dto.sale_end_at ? new Date(dto.sale_end_at) : null,
+        // @deprecated Legacy columns remain readable but are never set by new show creation.
+        promoStartAt: null,
+        promoEndAt: null,
         ticketPrice: dto.ticket_price,
         totalTickets: dto.total_tickets,
-        payoutAccount: dto.payout_account as Prisma.InputJsonValue,
-        status: "DRAFT"
+        payoutAccount: { account: String(dto.payout_account?.account ?? "0000000000").trim(), bank: "DEMO Bank" } as Prisma.InputJsonValue,
+        status: "DRAFT",
+        offlineKeyStatus: "PENDING"
       }
     });
     try {
       await enableOfflineCapable(this.prisma, userId, userId);
       await getGateKeyPairForTenant(this.prisma, userId);
+      await this.prisma.show.update({ where: { id: show.id }, data: { offlineKeyStatus: "READY" } });
     } catch (error) {
       this.logger.warn(error instanceof Error ? error.message : "Cannot prepare offline gate keys for show");
+      await this.prisma.show.update({ where: { id: show.id }, data: { offlineKeyStatus: "FAILED" } });
     }
     return {
       show_id: show.id,
       public_url: `/e/${show.slug}`,
       embed_code: `<iframe src="${process.env.WEB_ORIGIN ?? "http://localhost:3000"}/e/${show.slug}" width="100%" height="720"></iframe>`
     };
+  }
+
+  async retryShowOfflineKey(showId: string) {
+    const show = await this.prisma.show.findUnique({ where: { id: showId }, select: { id: true, ownerId: true, offlineKeyStatus: true } });
+    if (!show) throw new NotFoundException("Show not found");
+    await this.prisma.show.update({ where: { id: showId }, data: { offlineKeyStatus: "PENDING" } });
+    try {
+      await enableOfflineCapable(this.prisma, show.ownerId, show.ownerId);
+      await getGateKeyPairForTenant(this.prisma, show.ownerId);
+      return await this.prisma.show.update({ where: { id: showId }, data: { offlineKeyStatus: "READY" } });
+    } catch (error) {
+      await this.prisma.show.update({ where: { id: showId }, data: { offlineKeyStatus: "FAILED" } });
+      throw error;
+    }
+  }
+
+  async updateShowBanner(id: string, userId: string, banner: string) {
+    if (!isValidEventImage(banner)) throw new BadRequestException("Banner must be an HTTP(S) image URL or PNG, JPG, or WebP image");
+    const show = await this.prisma.show.findFirst({ where: { id, ownerId: userId }, select: { id: true, slug: true, landingContent: true } });
+    if (!show) throw new NotFoundException("Show not found");
+    const current = show.landingContent && typeof show.landingContent === "object" && !Array.isArray(show.landingContent)
+      ? show.landingContent as Record<string, unknown>
+      : {};
+    const banners = Array.isArray(current.banners) ? current.banners : [];
+    const landingContent = { ...current, banners: [banner, ...banners.filter(item => item !== banner).slice(0, 4)] };
+    await this.prisma.show.update({ where: { id: show.id }, data: { bannerUrl: banner, landingContent: landingContent as Prisma.InputJsonValue } });
+    await this.redis.del(`cache:show:v2:${show.slug}`);
+    return { show_id: show.id, banner_url: banner };
   }
 
   async endShow(id: string, userId: string) {
@@ -500,60 +684,202 @@ export class PlatformService {
   }
 
   async getShow(slug: string) {
-    const cacheKey = `cache:show:${slug}`;
+    const cacheKey = `cache:show:v2:${slug}`;
     const cached = await this.redis.get(cacheKey);
     if (cached) return JSON.parse(cached);
     const show = await this.prisma.show.findUnique({
       where: { slug },
       select: {
-        id: true, slug: true, name: true, description: true, bannerUrl: true, themeColor: true,
-        location: true, startAt: true, endAt: true, ticketPrice: true, totalTickets: true,
-        soldTickets: true, status: true
+        slug: true, name: true, description: true, bannerUrl: true, themeColor: true, landingContent: true,
+        location: true, startAt: true, endAt: true, saleStartAt: true, saleEndAt: true, promoStartAt: true, promoEndAt: true, approvedAt: true, createdAt: true, ticketPrice: true, totalTickets: true, soldTickets: true,
+        status: true
       }
     });
     if (!show) throw new NotFoundException("Show not found");
     if (show.status === "DRAFT") throw new NotFoundException("Show is awaiting approval");
-    await this.redis.set(cacheKey, JSON.stringify(show), 60 * 2);
-    return show;
+    const publicShow = {
+      slug: show.slug,
+      name: show.name,
+      description: show.description,
+      bannerUrl: show.bannerUrl,
+      themeColor: show.themeColor,
+      landingContent: toPublicLandingContent(show.landingContent),
+      location: show.location,
+      startAt: show.startAt,
+      endAt: show.endAt,
+      saleStartAt: show.saleStartAt ?? show.approvedAt ?? show.createdAt,
+      saleEndAt: show.saleEndAt,
+      promoStartAt: show.promoStartAt,
+      promoEndAt: show.promoEndAt,
+      /** @deprecated Compatibility field; active ticket amounts come from ticket tiers. */
+      ticketPrice: show.ticketPrice,
+      totalTickets: show.totalTickets,
+      soldTickets: show.soldTickets
+    };
+    await this.redis.set(cacheKey, JSON.stringify(publicShow), 60 * 2);
+    return publicShow;
   }
 
-  async buyTickets(slug: string, buyer: { buyer_name: string; buyer_email: string; buyer_phone: string; buyer_note?: string; quantity: number; payment_method?: "payos_demo" | "momo" }) {
-    if (!Number.isInteger(buyer.quantity) || buyer.quantity < 1) throw new BadRequestException("Quantity must be at least 1");
-    const reservation = await this.withTicketReservationLock(slug, () => this.prisma.$transaction(async tx => {
-      const show = await tx.show.findUnique({ where: { slug } });
+  async buyTickets(slug: string, buyer: { buyer_name: string; buyer_email: string; buyer_phone: string; buyer_note?: string; quantity: number; payment_method?: "payos_demo" | "momo"; ticket_tier?: string }) {
+    const paymentMethod = buyer.payment_method ?? "payos_demo";
+    const buyerName = buyer.buyer_name.trim();
+    const buyerEmail = buyer.buyer_email.trim().toLowerCase();
+    const buyerPhone = buyer.buyer_phone.trim();
+      const phoneDigits = buyerPhone.replace(/\D/g, "");
+    if (buyerName.length < 2 || buyerName.length > 120 || buyerEmail.length > 254 || phoneDigits.length < 9 || phoneDigits.length > 15) throw new BadRequestException("Buyer contact details are invalid");
+    if (buyer.buyer_note && buyer.buyer_note.length > 500) throw new BadRequestException("Buyer note is too long");
+    if (!Number.isInteger(buyer.quantity) || buyer.quantity < 1 || buyer.quantity > 10) throw new BadRequestException("Quantity must be between 1 and 10");
+    const reservation = await this.prisma.$transaction(async tx => {
+      const initialShow = await tx.show.findUnique({ where: { slug } });
+      if (!initialShow) throw new NotFoundException("Show not found");
+      await tx.$queryRaw`SELECT id FROM "shows" WHERE id = ${initialShow.id} FOR UPDATE`;
+      // Re-read after obtaining the row lock so availability uses the latest committed counters.
+      const show = await tx.show.findUnique({ where: { id: initialShow.id } });
       if (!show) throw new NotFoundException("Show not found");
-      if (show.status !== "ACTIVE") throw new ForbiddenException("Show is not approved for ticket sales");
-      await tx.$queryRaw`SELECT id FROM "shows" WHERE id = ${show.id} FOR UPDATE`;
       const now = new Date();
-      const expiredOrders = await tx.ticketOrder.findMany({ where: { showId: show.id, status: TicketOrderStatus.PENDING, reservationExpiresAt: { lte: now } }, select: { id: true, quantity: true } });
+      const effectiveSaleStart = show.saleStartAt ?? show.approvedAt ?? show.createdAt;
+      const effectiveSaleEnd = show.saleEndAt ?? show.startAt;
+      if (now >= show.endAt || show.status === "ENDED") throw new ForbiddenException({ error: "show_ended", message: "Sự kiện đã kết thúc, không thể đặt vé." });
+      if (now >= effectiveSaleEnd) throw new ForbiddenException({ error: "ticket_sales_closed", message: "Đã đóng bán vé." });
+      if (show.status !== "ACTIVE") throw new ForbiddenException("Show is not approved for ticket sales");
+      if (now < effectiveSaleStart) throw new ForbiddenException({ error: "ticket_sales_not_open", message: "Chưa mở bán vé." });
+      const expiredOrders = await tx.ticketOrder.findMany({ where: { showId: show.id, status: TicketOrderStatus.PENDING, totalAmount: { gt: 0 }, reservationExpiresAt: { lte: now } }, select: { id: true, quantity: true } });
       let released = 0;
       for (const expired of expiredOrders) {
-        const expiredResult = await tx.ticketOrder.updateMany({ where: { id: expired.id, status: TicketOrderStatus.PENDING }, data: { status: TicketOrderStatus.EXPIRED } });
+        const expiredResult = await tx.ticketOrder.updateMany({ where: { id: expired.id, status: TicketOrderStatus.PENDING, reservationExpiresAt: { lte: now } }, data: { status: TicketOrderStatus.EXPIRED } });
         if (expiredResult.count) released += expired.quantity;
       }
-      if (released) await tx.show.update({ where: { id: show.id }, data: { reservedTickets: { decrement: released } } });
-      const available = show.totalTickets - show.soldTickets - show.reservedTickets + released;
-      if (available < buyer.quantity) throw new BadRequestException("Sold out");
+      if (released) await tx.show.updateMany({ where: { id: show.id, reservedTickets: { gte: released } }, data: { reservedTickets: { decrement: released } } });
       const reservationExpiresAt = new Date(now.getTime() + TICKET_RESERVATION_MINUTES * 60 * 1000);
-      const totalAmount = show.ticketPrice * buyer.quantity;
+      const landing = show.landingContent && typeof show.landingContent === "object" && !Array.isArray(show.landingContent) ? show.landingContent as Record<string, unknown> : {};
+      const tiers = Array.isArray(landing.ticketTiers) ? landing.ticketTiers as Array<{ id?: unknown; name?: unknown; price?: unknown; originalPrice?: unknown }> : [];
+      const requestedTier = buyer.ticket_tier || "general";
+      const selectedTier = tiers.find(tier => tier && tier.id === requestedTier);
+      if (tiers.length && !selectedTier) throw new BadRequestException("Ticket tier is unavailable");
+      // @deprecated Existing promotion shows retain their historical timed price behavior.
+      const tierPrice = selectedTier
+        ? getShowTicketPrice({ price: Number(selectedTier.price), originalPrice: Number(selectedTier.originalPrice) }, landing, show.promoStartAt, show.promoEndAt, now)
+        : show.ticketPrice;
+      const ticketTier = selectedTier && typeof selectedTier.name === "string" ? selectedTier.name : requestedTier;
+      const totalAmount = tierPrice * buyer.quantity;
       const platformFee = Math.round(totalAmount * PLATFORM_FEE_RATE);
-      await tx.show.update({ where: { id: show.id }, data: { reservedTickets: { increment: buyer.quantity } } });
+      if (totalAmount === 0) {
+      const priorFreeOrders = await tx.ticketOrder.findMany({
+          where: {
+            showId: show.id,
+            totalAmount: 0,
+            status: { in: [TicketOrderStatus.PAID, TicketOrderStatus.PENDING] },
+            OR: [{ buyerEmail: { contains: "@" } }, { buyerPhone: { not: "" } }]
+          },
+          select: { quantity: true, buyerPhone: true, buyerEmail: true }
+        });
+        const canonicalEmail = normalizeFreeEmail(buyerEmail);
+        const canonicalPhone = normalizeFreePhone(buyerPhone);
+        const emailCount = priorFreeOrders.filter(order => normalizeFreeEmail(order.buyerEmail) === canonicalEmail).reduce((sum, order) => sum + order.quantity, 0);
+        const phoneCount = priorFreeOrders.filter(order => normalizeFreePhone(order.buyerPhone ?? "") === canonicalPhone).reduce((sum, order) => sum + order.quantity, 0);
+        const alreadyReserved = Math.max(emailCount, phoneCount);
+        if (alreadyReserved + buyer.quantity > FREE_TICKET_CONTACT_LIMIT) {
+          throw new BadRequestException({ error: "free_ticket_contact_limit", message: `M\u1ed7i email ho\u1eb7c s\u1ed1 \u0111i\u1ec7n tho\u1ea1i nh\u1eadn t\u1ed1i \u0111a ${FREE_TICKET_CONTACT_LIMIT} v\u00e9 mi\u1ec5n ph\u00ed cho m\u1ed9t s\u1ef1 ki\u1ec7n.` });
+        }
+      }
+      if (totalAmount === 0) {
+        const freeInventory = await tx.$executeRaw`UPDATE "shows" SET "reserved_tickets" = "reserved_tickets" + ${buyer.quantity}, "updated_at" = NOW() WHERE "id" = ${show.id} AND "status" = 'ACTIVE' AND "sold_tickets" + "reserved_tickets" + ${buyer.quantity} <= "total_tickets"`;
+        if (freeInventory !== 1) throw new BadRequestException("Sold out");
+        const order = await tx.ticketOrder.create({
+          data: { showId: show.id, buyerName, buyerEmail, buyerPhone, buyerNote: buyer.buyer_note?.trim() || null, ticketTier, quantity: buyer.quantity, totalAmount, platformFee, payoutAmount: totalAmount, status: TicketOrderStatus.PENDING, reservationExpiresAt: null }
+        });
+        return { order, totalAmount, showEndsAt: show.endAt };
+      }
+      // Conditional SQL is the inventory authority; no Redis lock participates in correctness.
+      const reserved = await tx.$executeRaw`UPDATE "shows" SET "reserved_tickets" = "reserved_tickets" + ${buyer.quantity}, "updated_at" = NOW() WHERE "id" = ${show.id} AND "status" = 'ACTIVE' AND "sold_tickets" + "reserved_tickets" + ${buyer.quantity} <= "total_tickets"`;
+      if (reserved !== 1) throw new BadRequestException("Sold out");
       const order = await tx.ticketOrder.create({
-        data: { showId: show.id, buyerName: buyer.buyer_name, buyerEmail: buyer.buyer_email, buyerPhone: buyer.buyer_phone, buyerNote: buyer.buyer_note?.trim() || null, quantity: buyer.quantity, totalAmount, platformFee, payoutAmount: totalAmount - platformFee, reservationExpiresAt }
+        data: { showId: show.id, buyerName, buyerEmail, buyerPhone, buyerNote: buyer.buyer_note?.trim() || null, ticketTier, quantity: buyer.quantity, totalAmount, platformFee, payoutAmount: totalAmount - platformFee, reservationExpiresAt }
       });
-      return { order, totalAmount };
-    }));
+      return { order, totalAmount, showEndsAt: show.endAt };
+    });
+    if (reservation.totalAmount === 0) {
+      await this.markTicketOrderPaid(reservation.order.id);
+      return { payment_url: freeTicketAccessUrl(reservation.order.id, reservation.showEndsAt), order_id: reservation.order.id, status: "PAID" };
+    }
+    if (paymentMethod === "payos_demo" && (process.env.NODE_ENV === "production" || process.env.PAYMENT_DEMO_MODE !== "true")) {
+      await this.releaseTicketReservation(reservation.order.id);
+      throw new ForbiddenException("Demo payments are disabled");
+    }
     let payment;
     try {
-      payment = await this.payos.createPaymentLink({ orderId: reservation.order.id, amount: reservation.totalAmount, kind: "ticket", method: buyer.payment_method ?? "payos_demo" });
+      payment = await this.payos.createPaymentLink({ orderId: reservation.order.id, amount: reservation.totalAmount, kind: "ticket", method: paymentMethod });
       await this.prisma.ticketOrder.update({ where: { id: reservation.order.id }, data: { payosPaymentId: payment.paymentId } });
     } catch (error) {
       await this.releaseTicketReservation(reservation.order.id);
       throw error;
     }
     const order = reservation.order;
-    if ((buyer.payment_method ?? "payos_demo") === "payos_demo") setTimeout(() => void this.markTicketOrderPaid(order.id).catch(error => this.logger.error("Demo ticket payment failed", error)), 5000);
+    if (paymentMethod === "payos_demo") setTimeout(() => void this.markTicketOrderPaid(order.id).catch(error => this.logger.error("Demo ticket payment failed", error)), 5000);
     return { payment_url: payment.paymentUrl, order_id: order.id };
+  }
+
+  async assertTicketPaymentAmount(orderId: string, amount: unknown) {
+    const order = await this.prisma.ticketOrder.findUnique({ where: { id: orderId }, select: { totalAmount: true } });
+    if (!order) return false;
+    if (!Number.isSafeInteger(Number(amount)) || Number(amount) !== order.totalAmount) throw new ForbiddenException("Payment amount does not match the ticket order");
+    return true;
+  }
+
+  async getPublicFreeTicketOrder(orderId: string, expiresValue: string, signature: string) {
+    const expires = Number(expiresValue);
+    if (!Number.isSafeInteger(expires) || expires < Math.floor(Date.now() / 1000) || !/^[a-f0-9]{64}$/i.test(signature)) {
+      throw new ForbiddenException("Ticket access link is invalid or expired");
+    }
+    const expected = ticketAccessSignature(orderId, expires);
+    if (!crypto.timingSafeEqual(Buffer.from(expected, "hex"), Buffer.from(signature, "hex"))) throw new ForbiddenException("Ticket access link is invalid or expired");
+    const order = await this.prisma.ticketOrder.findUnique({
+      where: { id: orderId },
+      select: { id: true, status: true, quantity: true, totalAmount: true, ticketTier: true, show: { select: { name: true, location: true, startAt: true, endAt: true, status: true } }, tickets: { select: { id: true, jti: true, status: true, qrJwt: true, qrOfflineJwt: true, isUsed: true } } }
+    });
+    if (!order || order.totalAmount !== 0 || order.status !== TicketOrderStatus.PAID) throw new NotFoundException("Free ticket order not found");
+    if (order.show.status !== "ACTIVE" || order.show.endAt <= new Date()) throw new ForbiddenException("Show has ended or is unavailable");
+    const revoked = await this.prisma.revokedResource.findMany({ where: { resourceType: "ticket", jti: { in: order.tickets.map(ticket => ticket.jti) } }, select: { jti: true } });
+    const revokedIds = new Set(revoked.map(ticket => ticket.jti));
+    return { id: order.id, status: order.status, quantity: order.quantity, totalAmount: order.totalAmount, ticketTier: order.ticketTier, show: order.show, tickets: order.tickets.filter(ticket => ticket.status === "issued" && !revokedIds.has(ticket.jti)).map(ticket => ({ id: ticket.id, qrJwt: ticket.qrJwt, qrOfflineJwt: ticket.qrOfflineJwt, isUsed: ticket.isUsed })) };
+  }
+
+  async getTicketOrderAccess(orderId: string, expiresValue: string, signature: string) {
+    const expires = Number(expiresValue);
+    if (!Number.isSafeInteger(expires) || expires < Math.floor(Date.now() / 1000) || !/^[a-f0-9]{64}$/i.test(signature)) throw new ForbiddenException("Ticket access link is invalid or expired");
+    const secret = process.env.PAYMENT_LINK_SECRET ?? (process.env.NODE_ENV === "production" ? "" : "payment-link-dev-secret");
+    if (!secret) throw new Error("PAYMENT_LINK_SECRET is required");
+    const expected = crypto.createHmac("sha256", secret).update(`${orderId}.ticket.initial.${expires}`).digest("hex");
+    if (!crypto.timingSafeEqual(Buffer.from(expected, "hex"), Buffer.from(signature, "hex"))) throw new ForbiddenException("Ticket access link is invalid or expired");
+    const order = await this.prisma.ticketOrder.findUnique({ where: { id: orderId }, include: { show: { select: { name: true, location: true, startAt: true, status: true, endAt: true } }, tickets: true } });
+    if (!order || order.status !== TicketOrderStatus.PAID) return null;
+    if (order.totalAmount === 0 && expires !== Math.floor((order.show.endAt.getTime() + FREE_TICKET_ACCESS_SECONDS * 1000) / 1000)) throw new ForbiddenException("Free ticket access link is invalid");
+    if (order.totalAmount === 0 && (order.show.status !== "ACTIVE" || order.show.endAt <= new Date())) throw new ForbiddenException("Show has ended or is unavailable");
+    const revoked = await this.prisma.revokedResource.findMany({ where: { resourceType: "ticket", jti: { in: order.tickets.map(ticket => ticket.jti) } }, select: { jti: true } });
+    const revokedIds = new Set(revoked.map(ticket => ticket.jti));
+    return { id: order.id, status: order.status, quantity: order.quantity, totalAmount: order.totalAmount, ticketTier: order.ticketTier, buyerName: order.buyerName, createdAt: order.createdAt, show: order.show, tickets: order.tickets.filter(ticket => ticket.status === "issued" && !revokedIds.has(ticket.jti)).map(ticket => ({ id: ticket.id, qrJwt: ticket.qrJwt, isUsed: ticket.isUsed })) };
+  }
+
+  async resendTicketAccess(orderId: string, emailValue: string) {
+    const email = emailValue.trim().toLowerCase();
+    const order = await this.prisma.ticketOrder.findUnique({ where: { id: orderId }, include: { show: { select: { name: true, endAt: true } } } });
+    // Keep the response generic so this endpoint cannot confirm ticket ownership.
+    if (order && order.buyerEmail.toLowerCase() === email && order.status === TicketOrderStatus.PAID) {
+      const ticketUrl = order.totalAmount === 0
+        ? freeTicketAccessUrl(order.id, order.show.endAt)
+        : await this.signedPaymentAccessUrl(order.id, "ticket");
+      await this.mail.sendTicketAccessRecoveryEmail({ buyerEmail: order.buyerEmail, showName: order.show.name, ticketUrl });
+    }
+    return { message: "Náº¿u thÃ´ng tin khá»›p vá»›i Ä‘Æ¡n vÃ© Ä‘Ã£ thanh toÃ¡n, link láº¥y vÃ© sáº½ Ä‘Æ°á»£c gá»­i Ä‘áº¿n email Ä‘Äƒng kÃ½." };
+  }
+
+  private async signedPaymentAccessUrl(orderId: string, kind: "rental" | "ticket" | "api", stage: "initial" | "remaining" | "renewal" = "initial") {
+    const expires = Math.floor(Date.now() / 1000) + 365 * 24 * 60 * 60;
+    const secret = process.env.PAYMENT_LINK_SECRET ?? (process.env.NODE_ENV === "production" ? "" : "payment-link-dev-secret");
+    if (!secret) throw new Error("PAYMENT_LINK_SECRET is required");
+    const signature = crypto.createHmac("sha256", secret).update(`${orderId}.${kind}.${stage}.${expires}`).digest("hex");
+    const query = new URLSearchParams({ order_id: orderId, kind, payment_stage: stage, expires: String(expires), signature });
+    return `${process.env.WEB_ORIGIN ?? "http://localhost:3000"}/thanh-toan-demo?${query}`;
   }
 
   async cancelRentalWithRefund(id: string, userId: string) {
@@ -572,30 +898,13 @@ export class PlatformService {
   private async releaseTicketReservation(orderId: string) {
     await this.prisma.$transaction(async tx => {
       const order = await tx.ticketOrder.findUnique({ where: { id: orderId }, select: { showId: true, quantity: true, status: true } });
-      if (!order || order.status !== TicketOrderStatus.PENDING) return;
+    if (!order || order.status !== TicketOrderStatus.PENDING) return;
       await tx.$queryRaw`SELECT id FROM "shows" WHERE id = ${order.showId} FOR UPDATE`;
       const released = await tx.ticketOrder.updateMany({ where: { id: orderId, status: TicketOrderStatus.PENDING }, data: { status: TicketOrderStatus.EXPIRED } });
-      if (released.count) await tx.show.update({ where: { id: order.showId }, data: { reservedTickets: { decrement: order.quantity } } });
+      if (released.count) await tx.show.updateMany({ where: { id: order.showId, reservedTickets: { gte: order.quantity } }, data: { reservedTickets: { decrement: order.quantity } } });
     });
   }
 
-  private async withTicketReservationLock<T>(showKey: string, work: () => Promise<T>): Promise<T> {
-    const key = `ticket:reservation:lock:${showKey}`;
-    const token = crypto.randomUUID();
-    const lockTtlSeconds = 5;
-    for (let attempt = 0; attempt < 20; attempt += 1) {
-      if (await this.redis.setIfAbsent(key, token, lockTtlSeconds)) {
-        try {
-          return await work();
-        } finally {
-          await this.redis.releaseIfValue(key, token);
-        }
-      }
-      await new Promise(resolve => setTimeout(resolve, 25));
-    }
-    // DB row locking remains the final safety net if Redis is unavailable or saturated.
-    return work();
-  }
 
   async markRentalPaid(orderId: string, stage: "initial" | "remaining" = "initial") {
     const order = await this.prisma.rentalOrder.findUnique({ where: { id: orderId } });
@@ -829,9 +1138,14 @@ export class PlatformService {
   async markTicketOrderPaid(orderId: string) {
     const order = await this.prisma.ticketOrder.findUnique({ where: { id: orderId }, include: { show: true, tickets: true } });
     if (!order || order.status === TicketOrderStatus.PAID) return order;
+    if (order.status !== TicketOrderStatus.PENDING || (order.reservationExpiresAt && order.reservationExpiresAt <= new Date())) {
+      this.logger.warn(`Late payment received for expired ticket order ${order.id}; no tickets issued. Refund/reconciliation required.`);
+      if (order.status === TicketOrderStatus.PENDING && order.reservationExpiresAt && order.reservationExpiresAt <= new Date()) await this.releaseTicketReservation(order.id);
+      return this.prisma.ticketOrder.findUnique({ where: { id: order.id }, include: { show: true, tickets: true } });
+    }
     const tenantId = order.show.ownerId;
     const offlineCapable = await isOfflineCapable(this.prisma, tenantId);
-    const preparedTickets: Array<{ showId: string; ticketOrderId: string; jti: string; qrJwt: string; qrOfflineJwt: string | null; kid?: string; nbf?: Date; expiresAt?: Date }> = [];
+    const preparedTickets: Array<{ showId: string; ticketOrderId: string; tier: string; jti: string; qrJwt: string; qrOfflineJwt: string | null; kid?: string; nbf?: Date; expiresAt?: Date }> = [];
     for (let i = 0; i < order.quantity; i += 1) {
       const legacyJti = crypto.randomBytes(18).toString("hex");
       const showEndAt = order.show.endAt ?? order.show.startAt;
@@ -852,22 +1166,30 @@ export class PlatformService {
           type: "ticket_offline"
         }, tenantId)
         : null);
-      preparedTickets.push({ showId: order.showId, ticketOrderId: order.id, jti, qrJwt, qrOfflineJwt, ...(signed ? { kid: signed.kid, nbf: signed.nbf, expiresAt: signed.exp } : {}) });
+      preparedTickets.push({ showId: order.showId, ticketOrderId: order.id, tier: order.ticketTier, jti, qrJwt, qrOfflineJwt, ...(signed ? { kid: signed.kid, nbf: signed.nbf, expiresAt: signed.exp } : {}) });
     }
     const result = await this.prisma.$transaction(async tx => {
+      const now = new Date();
       // Claim the order atomically so duplicate payment webhooks cannot issue tickets twice.
+      await tx.$queryRaw`SELECT id FROM "shows" WHERE id = ${order.showId} FOR UPDATE`;
+      const lockedShow = await tx.show.findUnique({ where: { id: order.showId }, select: { status: true, endAt: true } });
+      if (!lockedShow || lockedShow.status !== "ACTIVE" || lockedShow.endAt <= now) {
+        const expiredForShowEnd = await tx.ticketOrder.updateMany({ where: { id: orderId, status: TicketOrderStatus.PENDING }, data: { status: TicketOrderStatus.EXPIRED } });
+        if (expiredForShowEnd.count) await tx.show.updateMany({ where: { id: order.showId, reservedTickets: { gte: order.quantity } }, data: { reservedTickets: { decrement: order.quantity } } });
+        return { claimed: false, order: await tx.ticketOrder.findUnique({ where: { id: orderId }, include: { show: true, tickets: true } }) };
+      }
       const claimed = await tx.ticketOrder.updateMany({
-        where: { id: orderId, status: TicketOrderStatus.PENDING, OR: [{ reservationExpiresAt: null }, { reservationExpiresAt: { gt: new Date() } }] },
+        where: { id: orderId, status: TicketOrderStatus.PENDING, OR: [{ reservationExpiresAt: null }, { reservationExpiresAt: { gt: now } }] },
         data: { status: TicketOrderStatus.PAID }
       });
       if (!claimed.count) {
-        const expired = await tx.ticketOrder.updateMany({ where: { id: orderId, status: TicketOrderStatus.PENDING, reservationExpiresAt: { lte: new Date() } }, data: { status: TicketOrderStatus.EXPIRED } });
-        if (expired.count) await tx.show.update({ where: { id: order.showId }, data: { reservedTickets: { decrement: order.quantity } } });
+        const expired = await tx.ticketOrder.updateMany({ where: { id: orderId, status: TicketOrderStatus.PENDING, reservationExpiresAt: { lte: now } }, data: { status: TicketOrderStatus.EXPIRED } });
+        if (expired.count) await tx.show.updateMany({ where: { id: order.showId, reservedTickets: { gte: order.quantity } }, data: { reservedTickets: { decrement: order.quantity } } });
         return { claimed: false, order: await tx.ticketOrder.findUnique({ where: { id: orderId }, include: { show: true, tickets: true } }) };
       }
       await tx.ticket.createMany({ data: preparedTickets });
-      const inventory = await tx.show.updateMany({ where: { id: order.showId, reservedTickets: { gte: order.quantity } }, data: { reservedTickets: { decrement: order.quantity }, soldTickets: { increment: order.quantity } } });
-      if (!inventory.count) throw new BadRequestException("Ticket reservation is no longer available");
+      const inventory = await tx.$executeRaw`UPDATE "shows" SET "reserved_tickets" = "reserved_tickets" - ${order.quantity}, "sold_tickets" = "sold_tickets" + ${order.quantity}, "updated_at" = NOW() WHERE "id" = ${order.showId} AND "reserved_tickets" >= ${order.quantity} AND "sold_tickets" + ${order.quantity} <= "total_tickets"`;
+      if (inventory !== 1) throw new BadRequestException("Ticket reservation is no longer available");
       const show = await tx.show.findUniqueOrThrow({ where: { id: order.showId }, select: { soldTickets: true } });
       await tx.payout.create({ data: { showOwnerId: order.show.ownerId, ticketOrderId: order.id, amount: order.payoutAmount } });
       return {
@@ -877,8 +1199,11 @@ export class PlatformService {
       };
     });
     if (!result.order) return null;
-    if (!result.claimed) return result.order;
-    await this.redis.del(`cache:show:${order.show.slug}`);
+    if (!result.claimed) {
+      if (result.order?.status === TicketOrderStatus.EXPIRED) this.logger.warn(`Late payment received for expired ticket order ${order.id}; no tickets issued. Refund/reconciliation required.`);
+      return result.order;
+    }
+    await this.redis.del(`cache:show:v2:${order.show.slug}`);
     this.realtime.emitTicketSold(order.showId, { order_id: orderId, quantity: order.quantity, sold_tickets: result.soldTickets, payout_amount: order.payoutAmount });
 
     if (result.order.buyerEmail) {
@@ -886,9 +1211,11 @@ export class PlatformService {
         buyerEmail: result.order.buyerEmail,
         buyerName: result.order.buyerName,
         showName: order.show.name,
+        ticketTier: result.order.ticketTier,
         quantity: result.order.quantity,
         totalAmount: result.order.totalAmount,
-        orderId: result.order.id
+        orderId: result.order.id,
+        ...(result.order.totalAmount === 0 ? { ticketUrl: freeTicketAccessUrl(result.order.id, order.show.endAt ?? order.show.startAt) } : {})
       });
     }
 
@@ -977,6 +1304,8 @@ export class PlatformService {
     }
     const ticket = await this.prisma.ticket.findFirst({ where: { qrJwt: ticketToken }, include: { show: true } });
     if (!ticket || ticket.jti !== decoded.jti) throw new UnauthorizedException("Ticket not found");
+    const now = new Date();
+    if (ticket.status !== "issued" || ticket.show.status !== "ACTIVE" || ticket.show.endAt <= now) return { valid: false, reason: "Show has ended or ticket is not active" };
     if (key && key.showId && key.showId !== ticket.showId) {
       throw new ForbiddenException({ error: "show_key_mismatch", message: "This scanner key is not authorized for this show" });
     }
@@ -989,7 +1318,6 @@ export class PlatformService {
     const ticketGateUsedKey = `gate:used:${gateRedisTenantId({ userId: ticket.show.ownerId }, "ticket")}:${decoded.jti}`;
     if (await this.redis.get(ticketGateUsedKey)) return { valid: false, reason: "Ticket already used" };
     if (ticket.isUsed) return { valid: false, reason: "Ticket already used" };
-    const now = new Date();
     const marked = await this.prisma.ticket.updateMany({ where: { id: ticket.id, status: "issued", isUsed: false }, data: { status: "used", isUsed: true, usedAt: now, useCount: { increment: 1 } } });
     if (!marked.count) return { valid: false, reason: "Ticket already used" };
     await this.redis.set(ticketGateUsedKey, `${dto.gate_id}|${now.toISOString()}`, GATE_USED_TTL_SECONDS);
@@ -1035,11 +1363,20 @@ export class PlatformService {
     }
     if (view === "shows") {
       const [shows, apiKeys, ticketOrders] = await Promise.all([
-        this.prisma.show.findMany({ where: { ownerId: userId }, select: { id: true, slug: true, name: true, status: true, installationStatus: true, scannerCount: true, installationNote: true, soldTickets: true, totalTickets: true, ticketPrice: true, location: true, startAt: true, createdAt: true }, orderBy: { createdAt: "desc" } }),
+        this.prisma.show.findMany({ where: { ownerId: userId }, select: { id: true, slug: true, name: true, status: true, installationStatus: true, scannerCount: true, installationNote: true, soldTickets: true, reservedTickets: true, totalTickets: true, ticketPrice: true, landingContent: true, promoStartAt: true, promoEndAt: true, saleStartAt: true, saleEndAt: true, location: true, startAt: true, createdAt: true }, orderBy: { createdAt: "desc" } }),
         this.prisma.apiKey.findMany({ where: { userId }, select: { id: true, prefix: true, quota: true, scopes: true, rentalId: true, showId: true, status: true, isTest: true, allowedIps: true, rateLimit: true, revokeAt: true, suspendUntil: true, createdAt: true }, orderBy: { createdAt: "desc" } }),
         this.prisma.ticketOrder.findMany({ where: { show: { ownerId: userId } }, orderBy: { createdAt: "desc" }, select: { id: true, status: true, quantity: true, totalAmount: true, payoutAmount: true, buyerName: true, buyerEmail: true, buyerPhone: true, buyerNote: true, createdAt: true, show: { select: { id: true, name: true, slug: true, startAt: true, location: true } }, tickets: { select: { id: true, isUsed: true } } } })
       ]);
-      return { ...empty, shows, apiKeys: apiKeys.map(key => this.publicApiKey(key)), ticketOrders };
+      const now = new Date();
+      const pricedShows = shows.map(show => {
+        const landing = show.landingContent && typeof show.landingContent === "object" && !Array.isArray(show.landingContent) ? show.landingContent as Record<string, unknown> : {};
+        const legacyPromotion = isLegacyPromotion(landing, show.promoStartAt, show.promoEndAt);
+        const tiers = Array.isArray(landing.ticketTiers) ? landing.ticketTiers.filter((tier): tier is { price: number; originalPrice?: number } => Boolean(tier) && typeof tier === "object" && Number.isSafeInteger((tier as { price?: unknown }).price)) : [];
+        const effectivePrices = tiers.map(tier => legacyPromotion ? getShowTicketPrice(tier, landing, show.promoStartAt, show.promoEndAt, now) : tier.price);
+        const effectivePriceFrom = effectivePrices.length ? Math.min(...effectivePrices) : show.ticketPrice;
+        return { ...show, effectivePriceFrom, availableTickets: Math.max(0, show.totalTickets - show.soldTickets - show.reservedTickets) };
+      });
+      return { ...empty, shows: pricedShows, apiKeys: apiKeys.map(key => this.publicApiKey(key)), ticketOrders };
     }
 
     const [rentals, apiRentals, shows, apiKeys, ticketOrders, payouts, tickets, externalQrCodes] = await Promise.all([

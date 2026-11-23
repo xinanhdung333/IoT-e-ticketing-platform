@@ -1,5 +1,5 @@
 # SmartQR Platform
-
+tên : Xây dựng và đánh giá an toàn nền tảng bán vé điện tử QR mở rộng cung cấp API tích hợp cho Web và IoT
 Nền tảng SmartQR giúp tạo, quản lý và xác minh QR cho vé sự kiện, thiết bị cho thuê và các hệ thống bên ngoài. Repo được tổ chức theo npm workspaces, gồm ứng dụng web, API, các dịch vụ chuyên biệt và SDK cho nhà phát triển.
 
 ## Chức năng

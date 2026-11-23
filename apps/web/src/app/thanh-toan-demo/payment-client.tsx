@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { QRCodeSVG } from "qrcode.react";
-import { CheckCircle2, Copy, Download, Eye, EyeOff, Loader2, ShieldCheck } from "lucide-react";
+import { Building2, CalendarDays, Check, CheckCircle2, Copy, Download, Eye, EyeOff, FileText, Loader2, ShieldCheck, Ticket, UserRound } from "lucide-react";
 import { useSearchParams } from "next/navigation";
 import { API_URL, api, money } from "@/lib/api";
 import { PaymentMethod, PaymentMethodSelect } from "@/components/payment-method-select";
@@ -13,6 +13,11 @@ type PaidTicketOrder = {
   id: string;
   status: string;
   quantity: number;
+  totalAmount?: number;
+  ticketTier?: string;
+  buyerName?: string;
+  createdAt?: string;
+  show?: { name?: string; location?: string; startAt?: string };
   tickets?: PaidTicket[];
 };
 type PaidApiRental = {
@@ -24,6 +29,22 @@ type PaidApiRental = {
 type RentalCheckout = { id: string; type: "RENT" | "BUY"; total: number; depositAmount: number; remainingAmount: number; remainingPaidAmount: number; remainingPaymentStatus: string; product?: { name: string }; quantity: number; duration: number };
 type PaymentInfo = { bank_name: string; account_number: string; account_name: string; amount: number };
 
+// Vé: viền răng cưa hai bên + khuyết tròn ở đường đứt nét (chỉ từ md trở lên).
+const ticketCss = `
+.sq-ticket-wrap{filter:drop-shadow(0 14px 22px rgba(60,30,150,.22))}
+.sq-ticket{border-radius:18px;background:#fff;
+-webkit-mask-image:radial-gradient(circle 6px at 0 11px,#0000 97%,#000),radial-gradient(circle 6px at 100% 11px,#0000 97%,#000);
+mask-image:radial-gradient(circle 6px at 0 11px,#0000 97%,#000),radial-gradient(circle 6px at 100% 11px,#0000 97%,#000);
+-webkit-mask-size:100% 22px,100% 22px;mask-size:100% 22px,100% 22px;
+-webkit-mask-repeat:repeat-y,repeat-y;mask-repeat:repeat-y,repeat-y;
+-webkit-mask-composite:source-in;mask-composite:intersect}
+@media (min-width:768px){.sq-ticket{
+-webkit-mask-image:radial-gradient(circle 6px at 0 11px,#0000 97%,#000),radial-gradient(circle 6px at 100% 11px,#0000 97%,#000),radial-gradient(circle 11px at 58.7% 0,#0000 97%,#000),radial-gradient(circle 11px at 58.7% 100%,#0000 97%,#000);
+mask-image:radial-gradient(circle 6px at 0 11px,#0000 97%,#000),radial-gradient(circle 6px at 100% 11px,#0000 97%,#000),radial-gradient(circle 11px at 58.7% 0,#0000 97%,#000),radial-gradient(circle 11px at 58.7% 100%,#0000 97%,#000);
+-webkit-mask-size:100% 22px,100% 22px,100% 100%,100% 100%;mask-size:100% 22px,100% 22px,100% 100%,100% 100%;
+-webkit-mask-repeat:repeat-y,repeat-y,no-repeat,no-repeat;mask-repeat:repeat-y,repeat-y,no-repeat,no-repeat}}
+`;
+
 // One request per MoMo return URL: the first successful call is the only one that receives the one-time API key,
 // so React's double-run of effects in development must not send (and drop) a second one.
 const momoReturns = new Map<string, Promise<{ paid: boolean; result_code?: unknown; order?: unknown }>>();
@@ -34,12 +55,16 @@ export function PaymentClient() {
   const kind = search.get("kind") || "ticket";
   const paymentExpires = search.get("expires") || "";
   const paymentSignature = search.get("signature") || "";
+  const freeTicketExpires = search.get("expires") || "";
+  const freeTicketSignature = search.get("signature") || "";
   const gateway = search.get("gateway") || "";
+  const isFreeOrder = search.get("free") === "1";
   const paymentStage = search.get("payment_stage") || "initial";
   const isRemainingRentalCheckout = kind === "rental" && paymentStage === "remaining";
   const enableOfflineRsa = search.get("enable_offline_rsa") === "1";
   const [status, setStatus] = useState<"waiting" | "paid" | "error" | "momo_returned">("waiting");
   const [tickets, setTickets] = useState<PaidTicket[]>([]);
+  const [ticketOrder, setTicketOrder] = useState<PaidTicketOrder | null>(null);
   const [apiKeyOnce, setApiKeyOnce] = useState("");
   const [message, setMessage] = useState("");
   const [rental, setRental] = useState<RentalCheckout | null>(null);
@@ -50,8 +75,11 @@ export function PaymentClient() {
   const [qrError, setQrError] = useState("");
   const [qrRetry, setQrRetry] = useState(0);
   const [paymentInfo, setPaymentInfo] = useState<PaymentInfo | null>(null);
+  const [recoveryEmail, setRecoveryEmail] = useState("");
+  const [recoveryMessage, setRecoveryMessage] = useState("");
+  const [recoveryLoading, setRecoveryLoading] = useState(false);
   const qrImageUrl = useMemo(() => {
-    if (!orderId || !paymentExpires || !paymentSignature || gateway || (isRemainingRentalCheckout && paymentMethod !== "payos_demo")) return "";
+    if (!orderId || !paymentExpires || !paymentSignature || gateway || isFreeOrder || (kind === "ticket" && status === "paid") || (isRemainingRentalCheckout && paymentMethod !== "payos_demo")) return "";
     const query = new URLSearchParams({
       order_id: orderId,
       kind,
@@ -61,8 +89,24 @@ export function PaymentClient() {
     });
     if (qrRetry) query.set("retry", String(qrRetry));
     return `/api/payment-qr?${query.toString()}`;
-  }, [gateway, isRemainingRentalCheckout, kind, orderId, paymentExpires, paymentMethod, paymentSignature, paymentStage, qrRetry]);
+  }, [gateway, isFreeOrder, isRemainingRentalCheckout, kind, orderId, paymentExpires, paymentMethod, paymentSignature, paymentStage, qrRetry, status]);
   const backHref = useMemo(() => kind === "rental" ? "/dashboard/rentals" : kind === "api" ? "/thue-api" : "/dashboard/tickets", [kind]);
+  const paidTicketView = status === "paid" && kind === "ticket";
+
+  async function requestTicketRecovery() {
+    setRecoveryLoading(true);
+    setRecoveryMessage("");
+    try {
+      const response = await fetch(`${API_URL}/e/orders/${encodeURIComponent(orderId)}/recover`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email: recoveryEmail }) });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(typeof result.message === "string" ? result.message : "Không gửi được link lấy vé.");
+      setRecoveryMessage(result.message ?? "Nếu email khớp đơn vé, link lấy vé sẽ được gửi đến hộp thư.");
+    } catch (cause) {
+      setRecoveryMessage(cause instanceof Error ? cause.message : "Không gửi được link lấy vé.");
+    } finally {
+      setRecoveryLoading(false);
+    }
+  }
 
   useEffect(() => {
     if (!qrImageUrl) {
@@ -110,15 +154,30 @@ export function PaymentClient() {
   }, [qrImageUrl]);
 
   useEffect(() => {
-    if (!orderId || !paymentExpires || !paymentSignature || gateway) return;
+    if (!orderId || !paymentExpires || !paymentSignature || gateway || isFreeOrder) return;
     const query = new URLSearchParams({ order_id: orderId, kind, payment_stage: paymentStage, expires: paymentExpires, signature: paymentSignature });
     void fetch(`${API_URL}/webhooks/payos-demo/info?${query}`, { cache: "no-store" }).then(r => r.ok ? r.json() : null).then(setPaymentInfo).catch(() => undefined);
-  }, [gateway, kind, orderId, paymentExpires, paymentSignature, paymentStage]);
+  }, [gateway, isFreeOrder, kind, orderId, paymentExpires, paymentSignature, paymentStage]);
 
   useEffect(() => {
     if (kind !== "rental" || !orderId) return;
     void api<RentalCheckout>(`/rentals/${orderId}`, { cache: "no-store" }).then(setRental).catch(() => undefined);
   }, [kind, orderId]);
+
+  useEffect(() => {
+    if (!isFreeOrder || kind !== "ticket" || !orderId) return;
+    let active = true;
+    const query = new URLSearchParams({ expires: freeTicketExpires, signature: freeTicketSignature });
+    void api<PaidTicketOrder>(`/webhooks/payos-demo/info?order_id=${encodeURIComponent(orderId)}&kind=ticket&payment_stage=initial&${query}`, { cache: "no-store" }).then(order => {
+      if (!active) return;
+      const paidOrder = (order as PaidTicketOrder & { order?: PaidTicketOrder }).order ?? order as PaidTicketOrder;
+      if (paidOrder.status !== "PAID") throw new Error("??n v? ch?a ???c thanh to?n.");
+      setTicketOrder(paidOrder);
+      setTickets((paidOrder.tickets ?? []).filter(ticket => ticket.qrJwt));
+      setStatus(paidOrder.status === "PAID" ? "paid" : "error");
+    }).catch(error => { if (active) { setStatus("error"); setMessage(error instanceof Error ? error.message : "Kh?ng t?i ???c v?."); } });
+    return () => { active = false; };
+  }, [freeTicketExpires, freeTicketSignature, isFreeOrder, kind, orderId]);
 
   async function switchPaymentMethod(method: PaymentMethod) {
     setPaymentMethod(method);
@@ -152,7 +211,9 @@ export function PaymentClient() {
         body: JSON.stringify({ order_id: orderId, kind, payment_stage: paymentStage })
       });
       if (kind === "ticket" && result && typeof result === "object" && "tickets" in result) {
-        setTickets(((result as PaidTicketOrder).tickets ?? []).filter((ticket) => ticket.qrJwt));
+        const order = result as PaidTicketOrder;
+        setTicketOrder(order);
+        setTickets((order.tickets ?? []).filter((ticket) => ticket.qrJwt));
       }
       if (kind === "api" && result && typeof result === "object" && "api_key_once" in result) {
         const rawKey = String((result as PaidApiRental).api_key_once ?? "");
@@ -207,7 +268,9 @@ export function PaymentClient() {
         }
         const order = response.order;
         if (kind === "ticket" && order && typeof order === "object" && "tickets" in order) {
-          setTickets(((order as PaidTicketOrder).tickets ?? []).filter((ticket) => ticket.qrJwt));
+          const ticketOrder = order as PaidTicketOrder;
+          setTicketOrder(ticketOrder);
+          setTickets((ticketOrder.tickets ?? []).filter((ticket) => ticket.qrJwt));
         }
         if (kind === "api" && order && typeof order === "object" && "api_key_once" in order) {
           setApiKeyOnce(String((order as PaidApiRental).api_key_once ?? ""));
@@ -225,12 +288,19 @@ export function PaymentClient() {
 
   return (
     <main className="shell py-16">
-      <section className="panel mx-auto max-w-3xl p-8 text-center">
-        <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-xl bg-zinc-100">
-          {status === "waiting" ? <Loader2 className="animate-spin text-zinc-900" /> : <CheckCircle2 className={status === "paid" || status === "momo_returned" ? "text-emerald-600" : "text-red-600"} />}
+      {paidTicketView && <div aria-hidden="true" className="fixed inset-0 -z-10 bg-gradient-to-b from-white to-[#f4f1fd]" />}
+      <section className={paidTicketView ? "mx-auto max-w-3xl text-center" : "panel mx-auto max-w-3xl p-8 text-center"}>
+        <div className={paidTicketView ? "mx-auto flex h-11 w-11 items-center justify-center rounded-full bg-[#e6e0fa] shadow-[0_4px_14px_rgba(91,45,224,.18)]" : "mx-auto flex h-14 w-14 items-center justify-center rounded-xl bg-zinc-100"}>
+          {status === "waiting" ? <Loader2 className="animate-spin text-zinc-900" /> : <CheckCircle2 size={paidTicketView ? 22 : 24} className={status === "paid" || status === "momo_returned" ? (paidTicketView ? "text-[#2f7d6b]" : "text-emerald-600") : "text-red-600"} />}
         </div>
-        <h1 className="mt-6 text-3xl font-semibold tracking-tight">{status === "paid" ? "Da thanh toan demo" : status === "error" ? "Thanh toan demo loi" : status === "momo_returned" ? "MoMo da quay ve" : "PayOS DEMO MOCK"}</h1>
-        <p className="mt-3 text-zinc-600">Đơn {orderId}. Số tiền được xác nhận từ dữ liệu đơn hàng.</p>
+        <h1 className={`${paidTicketView ? "mt-3.5 text-[26px] font-bold" : "mt-6 text-3xl font-semibold"} tracking-tight`}>{status === "paid" ? "Đã thanh toán demo" : status === "error" ? "Thanh toán demo lỗi" : status === "momo_returned" ? "MoMo đã quay về" : "PayOS DEMO MOCK"}</h1>
+        <p className={`${paidTicketView ? "mt-2 text-[13px] text-zinc-800" : "mt-3 text-zinc-600"}`}>Đơn {orderId}. Số tiền được xác nhận từ dữ liệu đơn hàng.</p>
+        {paidTicketView && (
+          <span className="mt-3.5 inline-flex items-center gap-2 rounded-full bg-[#e5f6ee] py-1.5 pl-2 pr-3 text-[11.5px] font-semibold text-zinc-800">
+            <span className="grid size-5 place-items-center rounded-full bg-gradient-to-br from-violet-600 to-emerald-400 text-white"><Check size={11} strokeWidth={3.5} /></span>
+            Thanh toán thành công <b className="text-zinc-500">•</b> Vé đã được phát hành
+          </span>
+        )}
         {kind === "rental" && rental && (rental.type === "BUY" ? <div className="mx-auto mt-6 max-w-xl rounded-xl border border-zinc-200 bg-zinc-50 p-5 text-left"><p className="font-semibold">{rental.product?.name} · {rental.quantity} sản phẩm</p><div className="mt-4 flex justify-between border-t border-zinc-200 pt-3 text-sm"><span className="font-medium">Tổng tiền đơn mua</span><b className="text-xl text-amber-700">{money(rental.total)}</b></div></div> : <div className="mx-auto mt-6 max-w-xl rounded-xl border border-zinc-200 bg-zinc-50 p-5 text-left"><p className="font-semibold">{rental.product?.name} · {rental.quantity} thiết bị · {rental.duration} tháng</p>{isRemainingRentalCheckout ? <div className="mt-4 grid gap-3 text-sm"><div className="flex justify-between"><span className="text-zinc-500">Giá trị đơn thuê</span><b>{money(rental.total)}</b></div><div className="flex justify-between"><span className="text-zinc-500">Tiền cọc đã trả</span><b className="text-emerald-700">− {money(rental.depositAmount)}</b></div><div className="flex justify-between border-t border-zinc-200 pt-3"><span className="font-medium">Phần còn phải trả</span><b className="text-xl text-amber-700">{money(rental.remainingAmount)}</b></div></div> : <div className="mt-4 grid gap-3 text-sm"><div className="flex justify-between"><span className="text-zinc-500">Tổng giá trị đơn thuê</span><b>{money(rental.total)}</b></div><div className="flex justify-between border-t border-zinc-200 pt-3"><span className="font-medium">Tiền cọc cần thanh toán</span><b className="text-xl text-amber-700">{money(rental.depositAmount)}</b></div></div>}</div>)}
         {isRemainingRentalCheckout && <div className="mx-auto mt-4 max-w-xl text-left"><PaymentMethodSelect value={paymentMethod} onChange={(value) => void switchPaymentMethod(value)} /><button type="button" disabled={!paymentMethod || switchingMethod || confirming} aria-busy={switchingMethod || confirming} onClick={() => void continuePayment()} className="btn btn-primary mt-4 w-full">{switchingMethod || confirming ? <Loader2 aria-hidden="true" className="animate-spin" size={16} /> : null}{switchingMethod ? "Đang chuyển sang cổng thanh toán..." : confirming ? "Đang xác nhận demo..." : paymentMethod === "payos_demo" ? "Xác nhận thanh toán demo" : "Thanh toán phần còn lại"}</button>{!paymentMethod && <p className="mt-2 text-sm font-medium text-amber-700">Vui lòng chọn phương thức thanh toán để tiếp tục.</p>}</div>}
         {qrImageUrl && status === "waiting" && (
@@ -256,27 +326,26 @@ export function PaymentClient() {
           </div>
         )}
         {message && <p className="mt-4 rounded-lg bg-zinc-50 p-3 text-sm text-zinc-600">{message}</p>}
-        {status === "momo_returned" && <Link href={backHref} className="btn btn-primary mt-5">Ve don hang</Link>}
+        {status === "momo_returned" && <Link href={backHref} className="btn btn-primary mt-5">Về đơn hàng</Link>}
+        {kind === "ticket" && orderId && status !== "paid" && (
+          <div className="mx-auto mt-6 max-w-md rounded-lg border border-zinc-200 bg-white p-4 text-left">
+            <p className="text-sm font-semibold">Không còn link hoặc email vé?</p>
+            <p className="mt-1 text-xs leading-5 text-zinc-500">Nhập email đã dùng khi đặt vé để gửi lại link truy cập.</p>
+            <div className="mt-3 flex flex-col gap-2 sm:flex-row">
+              <input type="email" autoComplete="email" value={recoveryEmail} onChange={event => setRecoveryEmail(event.target.value)} className="field min-w-0 flex-1" placeholder="email@example.com" />
+              <button type="button" disabled={recoveryLoading || !recoveryEmail.includes("@")} onClick={() => void requestTicketRecovery()} className="btn btn-secondary justify-center">{recoveryLoading ? <Loader2 size={15} className="animate-spin" /> : null}Gửi lại link</button>
+            </div>
+            {recoveryMessage && <p role="status" className="mt-2 text-xs text-zinc-600">{recoveryMessage}</p>}
+          </div>
+        )}
       </section>
 
       {status === "paid" && kind === "ticket" && (
-        <section className="mx-auto mt-8 max-w-5xl">
-          <div className="flex flex-wrap items-end justify-between gap-4">
-            <div>
-              <p className="text-sm font-medium text-zinc-500">Vé đã phát hành</p>
-              <h2 className="mt-1 text-2xl font-semibold tracking-tight">{tickets.length} mã QR check-in</h2>
-            </div>
-            <Link href="/dashboard/scan" className="btn btn-secondary text-sm">Mở trang quét</Link>
-          </div>
-
-          <div className="mt-4 rounded-lg border border-zinc-200 bg-zinc-50 p-4 text-sm leading-6 text-zinc-600">
-            <ShieldCheck className="mr-2 inline text-zinc-900" size={16} />
-            QR và chuỗi code đều là JWT ký số, có jti riêng cho từng vé. Mã bị che mặc định, chỉ mở trong thời gian ngắn và sẽ hết hiệu lực ngay sau khi quét thành công.
-          </div>
-
-          <div className="mt-6 grid gap-4 md:grid-cols-2">
+        <section className="mx-auto mt-7 max-w-3xl">
+          <style>{ticketCss}</style>
+          <div className="grid gap-5">
             {tickets.map((ticket, index) => (
-              <TicketCard key={ticket.id} ticket={ticket} index={index + 1} />
+              <TicketCard key={ticket.id} ticket={ticket} order={ticketOrder} orderId={orderId} index={index + 1} />
             ))}
           </div>
         </section>
@@ -331,7 +400,7 @@ export function PaymentClient() {
   );
 }
 
-function TicketCard({ ticket, index }: { ticket: PaidTicket; index: number }) {
+function TicketCard({ ticket, order, orderId, index }: { ticket: PaidTicket; order: PaidTicketOrder | null; orderId: string; index: number }) {
   const [revealed, setRevealed] = useState(false);
   const [left, setLeft] = useState(0);
   const qrId = `paid-ticket-${ticket.id}`;
@@ -356,68 +425,166 @@ function TicketCard({ ticket, index }: { ticket: PaidTicket; index: number }) {
     await navigator.clipboard.writeText(ticket.qrJwt);
   }
 
-  function downloadQr() {
+  function downloadTicket() {
+    if (!revealed) return;
     const svg = document.getElementById(qrId);
     if (!svg) return;
-    const serialized = new XMLSerializer().serializeToString(svg);
-    const blob = new Blob([serialized], { type: "image/svg+xml;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const image = new Image();
-    image.onload = () => {
+    const source = URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(svg)], { type: "image/svg+xml;charset=utf-8" }));
+    const qr = new Image();
+    qr.onload = () => {
       const canvas = document.createElement("canvas");
-      canvas.width = 512;
-      canvas.height = 512;
-      const context = canvas.getContext("2d");
-      if (!context) return;
-      context.fillStyle = "#ffffff";
-      context.fillRect(0, 0, canvas.width, canvas.height);
-      context.drawImage(image, 0, 0, canvas.width, canvas.height);
-      const anchor = document.createElement("a");
-      anchor.href = canvas.toDataURL("image/png");
-      anchor.download = `smartqr-ticket-${index}.png`;
-      anchor.click();
-      URL.revokeObjectURL(url);
+      canvas.width = 1600;
+      canvas.height = 700;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) { URL.revokeObjectURL(source); return; }
+      ctx.fillStyle = "#f5f3ff";
+      ctx.fillRect(0, 0, 1600, 700);
+      ctx.fillStyle = "#fff";
+      ctx.beginPath();
+      ctx.roundRect(40, 40, 1520, 620, 28);
+      ctx.fill();
+      ctx.fillStyle = "#7c3aed";
+      ctx.fillRect(40, 40, 1520, 9);
+      ctx.fillStyle = "#5b21b6";
+      ctx.font = "800 58px Arial, sans-serif";
+      ctx.fillText("omm", 100, 142);
+      ctx.font = "600 19px Arial, sans-serif";
+      ctx.fillText("by SmartQR", 255, 137);
+      ctx.fillStyle = "#18181b";
+      ctx.font = "700 34px Arial, sans-serif";
+      ctx.fillText(order?.show?.name || "Vé sự kiện", 100, 210, 850);
+      ctx.fillStyle = "#52525b";
+      ctx.font = "600 23px Arial, sans-serif";
+      ctx.fillText(`${timeLabel}${timeLabel ? "  •  " : ""}${dateLabel}`, 150, 280);
+      ctx.font = "400 19px Arial, sans-serif";
+      ctx.fillText(order?.show?.location || "Địa điểm sẽ được cập nhật", 150, 310, 820);
+      ctx.fillText(`Hạng vé: ${order?.ticketTier || "Tiêu chuẩn"}`, 150, 375);
+      ctx.fillText(`Họ tên: ${order?.buyerName || "Khách mời"}`, 150, 425, 820);
+      ctx.fillText(`Mã đơn: ${order?.id || orderId}`, 150, 475, 820);
+      ctx.fillStyle = "#ede9fe";
+      ctx.beginPath();
+      ctx.roundRect(100, 520, 290, 44, 22);
+      ctx.fill();
+      ctx.fillStyle = "#5b21b6";
+      ctx.font = "700 16px Arial, sans-serif";
+      ctx.fillText(`VÉ #${index}  •  ${shortCode}`, 120, 548);
+      ctx.setLineDash([10, 10]);
+      ctx.strokeStyle = "#a78bfa";
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.moveTo(1080, 70);
+      ctx.lineTo(1080, 630);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = "#5b21b6";
+      ctx.font = "700 21px Arial, sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText("MÃ QR CHECK-IN", 1315, 115);
+      ctx.fillStyle = "#fff";
+      ctx.fillRect(1190, 140, 250, 250);
+      ctx.drawImage(qr, 1190, 140, 250, 250);
+      ctx.fillStyle = "#18181b";
+      for (const bar of code39Bars(shortCode)) ctx.fillRect(1120 + bar.x * 1.2, 415, bar.width * 1.2, 38);
+      ctx.fillStyle = "#52525b";
+      ctx.font = "600 15px Arial, sans-serif";
+      ctx.fillText(`MÃ VÉ ${shortCode}`, 1315, 495);
+      ctx.font = "400 13px Arial, sans-serif";
+      ctx.fillText("Quét mã này tại cổng check-in", 1315, 525);
+      ctx.fillText("Mỗi vé chỉ sử dụng một lần", 1315, 550);
+      ctx.fillText(`Phát hành: ${issuedDate}  ·  ${issuedTime}`, 1315, 575);
+      ctx.textAlign = "start";
+      const link = document.createElement("a");
+      link.download = `smartqr-ticket-${shortCode}.png`;
+      link.href = canvas.toDataURL("image/png");
+      link.click();
+      URL.revokeObjectURL(source);
     };
-    image.src = url;
+    qr.onerror = () => URL.revokeObjectURL(source);
+    qr.src = source;
   }
+  const eventDate = order?.show?.startAt ? new Date(order.show.startAt) : null;
+  const dateLabel = eventDate && Number.isFinite(eventDate.getTime())
+    ? new Intl.DateTimeFormat("vi-VN", { day: "2-digit", month: "2-digit", year: "numeric", timeZone: "Asia/Ho_Chi_Minh" }).format(eventDate)
+    : "Thông tin sự kiện";
+  const timeLabel = eventDate && Number.isFinite(eventDate.getTime())
+    ? new Intl.DateTimeFormat("vi-VN", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "Asia/Ho_Chi_Minh" }).format(eventDate)
+    : "";
+  const shortCode = ticket.id.replace(/-/g, "").slice(-12).toUpperCase();
+  const issuedAt = order?.createdAt && Number.isFinite(new Date(order.createdAt).getTime()) ? new Date(order.createdAt) : new Date();
+  const issuedDate = new Intl.DateTimeFormat("vi-VN", { day: "2-digit", month: "2-digit", year: "numeric", timeZone: "Asia/Ho_Chi_Minh" }).format(issuedAt);
+  const issuedTime = new Intl.DateTimeFormat("vi-VN", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "Asia/Ho_Chi_Minh" }).format(issuedAt);
+  const orderCode = order?.id || orderId;
+  const shortOrder = orderCode.length > 14 ? `${orderCode.slice(0, 14)}...` : orderCode;
 
   return (
-    <article className="panel p-5">
-      <div className="flex items-center justify-between gap-3">
-        <div>
-          <b>Vé #{index}</b>
-          <p className="mt-1 text-sm text-zinc-500">JWT dùng một lần</p>
-        </div>
-        <button className="btn btn-secondary text-sm" onClick={() => setRevealed((value) => !value)}>
-          {revealed ? <EyeOff size={16} /> : <Eye size={16} />}
-          {revealed ? `Ẩn (${left}s)` : "Mở mã"}
-        </button>
-      </div>
-
-      <div className="mt-5 grid gap-4 sm:grid-cols-[160px_1fr]">
-        <div className="relative flex aspect-square items-center justify-center rounded-lg border border-zinc-200 bg-white p-4">
-          <div className={revealed ? "" : "blur-md"}>
-            <QRCodeSVG id={qrId} value={ticket.qrJwt} size={128} level="H" includeMargin />
+    <article className="sq-ticket-wrap">
+      <div className="sq-ticket grid md:grid-cols-[1.42fr_1fr]">
+        <div className="relative px-7 py-6 md:pl-8 md:pr-7">
+          <span aria-hidden="true" className="absolute inset-y-3.5 right-0 hidden border-r-2 border-dashed border-violet-600 md:block" />
+          <div className="flex items-end gap-1.5"><span className="text-[34px] font-extrabold leading-none tracking-[-.06em] text-violet-700">omm</span><span className="pb-0.5 text-xs font-medium text-zinc-700">by SmartQR</span></div>
+          <div className="mt-[18px] grid gap-3.5 text-[13.5px] text-zinc-800">
+            <TicketRow icon={<CalendarDays size={18} />} className="text-[17px] font-bold text-zinc-900">{`${timeLabel}${timeLabel ? " • " : ""}${dateLabel}`}</TicketRow>
+            <TicketRow icon={<Building2 size={18} />} className="font-semibold">{order?.show?.location || "Địa điểm sẽ được cập nhật"}</TicketRow>
+            <TicketRow icon={<Ticket size={18} />} className="font-medium">{`Hạng vé: ${order?.ticketTier || "Tiêu chuẩn"}`}</TicketRow>
+            <TicketRow icon={<UserRound size={18} />} className="font-medium">{`Họ tên: ${order?.buyerName || "Khách mời"}`}</TicketRow>
+            <TicketRow icon={<FileText size={18} />} className="font-medium">{`Mã đơn: ${shortOrder}`}</TicketRow>
           </div>
-          {!revealed && <span className="absolute rounded-lg bg-white/90 px-3 py-1 text-xs font-medium text-zinc-700">Đang che</span>}
-        </div>
-        <div className="grid gap-3">
-          <label className="grid gap-2 text-sm font-medium">
-            Chuỗi code check vé
-            <textarea className="field min-h-24 text-xs" value={revealed ? ticket.qrJwt : "Bấm Mở mã để xem chuỗi JWT"} readOnly />
-          </label>
-          <div className="flex flex-wrap gap-2">
-            <button className="btn btn-secondary text-sm" disabled={!revealed} onClick={copyCode}>
-              <Copy size={16} />
-              Copy code
-            </button>
-            <button className="btn btn-secondary text-sm" disabled={!revealed} onClick={downloadQr}>
-              <Download size={16} />
-              Tải QR PNG
-            </button>
+          <span className="mt-4 inline-block rounded-full bg-violet-700 px-3 py-1 text-[11.5px] font-semibold text-white">Vé #{index} • JWT dùng một lần</span>
+          <div className="mt-4 flex flex-wrap gap-2">
+            <button type="button" className="inline-flex items-center gap-1.5 rounded-lg border-[1.5px] border-violet-700 bg-white px-3.5 py-2 text-xs font-semibold text-violet-700 hover:bg-violet-50" onClick={() => setRevealed(value => !value)}>{revealed ? <EyeOff size={15} /> : <Eye size={15} />}{revealed ? `Ẩn mã (${left}s)` : "Mở mã"}</button>
+            <button type="button" disabled={!revealed} className="inline-flex items-center gap-1.5 rounded-lg border-[1.5px] border-violet-700 bg-violet-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-violet-800 disabled:cursor-not-allowed disabled:opacity-50" onClick={downloadTicket}><Download size={15} />Tải vé PNG</button>
+            <button type="button" disabled={!revealed} className="inline-flex items-center gap-1.5 rounded-lg border-[1.5px] border-[#ebe9f2] bg-[#ebe9f2] px-3.5 py-2 text-xs font-semibold text-zinc-800 hover:bg-zinc-200 disabled:cursor-not-allowed disabled:opacity-50" onClick={copyCode}><Copy size={15} />Copy code</button>
           </div>
+        </div>
+        <div className="flex flex-col items-center justify-center border-t-2 border-dashed border-violet-600 bg-[linear-gradient(180deg,#a893f0_0,#e7e2fb_6px,#e7e2fb_100%)] px-5 pb-5 pt-7 text-center md:border-t-0">
+          <p className="text-xs font-bold tracking-[.08em] text-violet-800">MÃ QR CHECK-IN</p>
+          <div className="relative mt-3 rounded-lg bg-white p-2">
+            <div className={revealed ? "" : "pointer-events-none select-none opacity-20 blur-[7px]"}><QRCodeSVG id={qrId} value={ticket.qrJwt} size={136} level="H" /></div>
+            {!revealed && <button type="button" onClick={() => setRevealed(true)} className="absolute inset-0 grid place-content-center gap-1 rounded-lg bg-white/75 text-xs font-semibold text-violet-800"><Eye size={18} className="mx-auto" />Mở mã</button>}
+          </div>
+          <Code39Barcode value={shortCode} />
+          <p className="mt-2 text-[11.5px] font-bold text-zinc-900">Quét tại cổng để check-in</p>
+          <p className="mt-1 max-w-[190px] text-[9.5px] leading-[1.35] text-zinc-600">Mã này chỉ có hiệu lực 1 lần • Sẽ hết hiệu lực sau khi quét.</p>
+          <p className="mt-2.5 text-[9.5px] text-zinc-600">Phát hành: {issuedDate} • {issuedTime} • Không chuyển nhượng</p>
         </div>
       </div>
     </article>
   );
+}
+
+function TicketRow({ icon, className = "", children }: { icon: React.ReactNode; className?: string; children: React.ReactNode }) {
+  return <div className={`flex items-center gap-3 ${className}`}><span className="shrink-0 text-zinc-600">{icon}</span><span className="min-w-0 truncate">{children}</span></div>;
+}
+
+const CODE39: Record<string, string> = {
+  "0": "nnnwwnwnn", "1": "wnnwnnnnw", "2": "nnwwnnnnw", "3": "wnwwnnnnn", "4": "nnnwwnnnw",
+  "5": "wnnwwnnnn", "6": "nnwwwnnnn", "7": "nnnwnnwnw", "8": "wnnwnnwnn", "9": "nnwwnnwnn",
+  A: "wnnnnwnnw", B: "nnwnnwnnw", C: "wnwnnwnnn", D: "nnnnwwnnw", E: "wnnnwwnnn", F: "nnwnwwnnn",
+  "*": "nwnnwnwnn"
+};
+
+function code39Bars(value: string) {
+  const chars = `*${value.toUpperCase()}*`;
+  const bars: Array<{ x: number; width: number }> = [];
+  let x = 10;
+  for (const [charIndex, char] of [...chars].entries()) {
+    const pattern = CODE39[char];
+    if (!pattern) continue;
+    for (let i = 0; i < pattern.length; i += 1) {
+      const width = pattern[i] === "w" ? 3 : 1;
+      if (i % 2 === 0) bars.push({ x, width });
+      x += width;
+    }
+    if (charIndex < chars.length - 1) x += 1;
+  }
+  return bars;
+}
+
+function Code39Barcode({ value }: { value: string }) {
+  const bars = code39Bars(value);
+  const width = bars.length ? Math.max(...bars.map(bar => bar.x + bar.width)) + 10 : 1;
+  return <svg aria-label={`Barcode mã ${value}`} role="img" viewBox={`0 0 ${width} 40`} className="mt-2 h-9 w-44 max-w-full" preserveAspectRatio="xMidYMid meet">
+    {bars.map((bar, index) => <rect key={index} x={bar.x} y="0" width={bar.width} height="27" fill="#18181b" />)}
+    <text x={width / 2} y="38" textAnchor="middle" fontSize="8" fontFamily="monospace" letterSpacing="1">{value}</text>
+  </svg>;
 }

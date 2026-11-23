@@ -1,0 +1,103 @@
+﻿TÀI LIỆU MÔ TẢ TRANG TẠO SHOW SMARTQR
+Mục đích: mô tả giao diện, hành vi và dữ liệu hiện tại để Claude hỗ trợ chỉnh sửa.
+Nguồn: apps/web/src/app/tao-show/page.tsx, show-form.tsx và các API liên quan.
+Múi giờ nhập: Asia/Ho_Chi_Minh (UTC+07:00), giờ 24 tiếng; ngày giờ gửi API ở dạng ISO UTC.
+
+1. TỔNG QUAN
+- Đường dẫn: /tao-show; yêu cầu đăng nhập.
+- Trang cho phép tạo Show / sự kiện hoặc Vé miễn phí. Vé khuyến mãi đã được chuyển sang module Chiến dịch voucher.
+- Form có 5 phần: (01) Mô hình phát hành vé, (02) Thông tin sự kiện, (03) Bộ sưu tập banner, (04) Nội dung trang public, (05) Vé và thanh toán.
+- Bố cục: form bên trái, xem trước trang public bên phải; trên màn hình hẹp xếp dọc.
+- Sau khi gửi thành công, form khóa và hiển thị liên kết public, mã nhúng iframe và checklist.
+
+2. MÔ HÌNH VÉ
+A. Show / sự kiện
+- Bán vé thu tiền, hỗ trợ nhiều hạng vé.
+- Giá gốc tùy chọn phải cao hơn giá bán. Giá gốc chỉ để hiển thị gạch ngang trên trang public; giá tính tiền luôn là giá bán của hạng vé.
+- Show mới không nhận mô hình ticketModel "promotion" và không lưu giờ khuyến mãi.
+B. Vé miễn phí
+- Hạng vé có giá 0 đồng; khách vẫn để lại thông tin để nhận QR riêng.
+- Không cần thông tin tài khoản nhận tiền.
+- Khi chuyển từ Show sang Vé miễn phí, form lưu tạm hạng vé trả phí để khôi phục khi chuyển lại; giá được đặt về 0 và giá gốc bị bỏ.
+
+Tương thích dữ liệu cũ:
+- Các show đã lưu ticketModel "promotion" hoặc promo_start_at/promo_end_at vẫn được đọc, hiển thị, đặt vé và quét theo nhánh tương thích cũ.
+- API từ chối tạo show mới có ticketModel "promotion" với HTTP 400 và thông báo: “Vé khuyến mãi đã chuyển sang mục Chiến dịch voucher.”
+- Các trường/cột promotion cũ chỉ dành cho tương thích dữ liệu đã có, không dùng ở form tạo mới. Không xóa hoặc tự chuyển đổi dữ liệu cũ.
+- Với show cũ có khung promo_start_at/promo_end_at hoặc ticketModel "promotion", giá gốc có thể được dùng ngoài khung khuyến mãi theo logic tương thích trong packages/event-time-validation/src/legacy-promotion.js.
+
+3. PHẦN 01 — MÔ HÌNH PHÁT HÀNH VÉ
+- Chỉ có hai lựa chọn dạng thẻ: “Show / sự kiện” và “Vé miễn phí”.
+- Mô tả giải thích bán vé theo hạng hoặc phát hành vé 0 đồng.
+
+4. PHẦN 02 — THÔNG TIN SỰ KIỆN
+- Tên sự kiện/chiến dịch: bắt buộc, 2–100 ký tự. Mặc định “Đêm Nhạc ABC”.
+- Mô tả: bắt buộc, 10–600 ký tự.
+- Bắt đầu: bắt buộc, trong tương lai; mặc định khoảng 7 ngày tới.
+- Kết thúc: bắt buộc, sau giờ bắt đầu; mặc định 3 giờ sau giờ bắt đầu. Nếu người dùng đã tự sửa giờ kết thúc thì đổi giờ bắt đầu không tự ghi đè giờ kết thúc.
+- Thời lượng show tối đa 30 ngày.
+- Địa điểm: bắt buộc, 2–180 ký tự.
+- “Tùy chọn nâng cao” gồm giờ mở bán và đóng bán vé. Để trống giờ mở bán thì mở khi sự kiện được duyệt; để trống giờ đóng bán thì đóng lúc sự kiện bắt đầu. Cả hai là tùy chọn, dùng giờ Việt Nam 24 tiếng.
+
+5. PHẦN 03 — BỘ SƯU TẬP BANNER
+- Xem trước ảnh bìa, tên và mô tả show.
+- Tối đa 5 ảnh PNG/JPG/WebP; mỗi ảnh dưới 1.5 MB; tổng payload tối đa 7.5 MB.
+- Ảnh đầu tiên là ảnh bìa; có thể chọn ảnh để xem trước, xóa ảnh, chỉnh độ phủ màu 15–80% và chọn màu nhận diện.
+
+6. PHẦN 04 — NỘI DUNG TRANG PUBLIC
+- Có thể sửa dòng giới thiệu trên ảnh bìa, tiêu đề các phần, lịch trình/nghệ sĩ, đơn vị tổ chức và nhãn nút mua vé.
+- Có thể thêm tối đa 4 điểm nổi bật, mỗi điểm gồm tiêu đề và mô tả.
+- Khung xem trước cập nhật theo nội dung biểu mẫu, có lựa chọn Desktop/Mobile.
+
+7. PHẦN 05 — VÉ VÀ THANH TOÁN
+- Số lượng vé: số nguyên từ 1 đến 1.000.000; mặc định 500.
+- Từ 1 đến 6 hạng vé. Mỗi hạng có tên, giá bán (trừ trường hợp miễn phí), nhãn gợi ý (trừ miễn phí) và quyền lợi cách nhau bằng dấu phẩy.
+- Giá bán là số nguyên từ 0 đến 1.000.000.000 đồng.
+- Giá gốc chỉ có ở Show; nếu nhập thì lớn hơn giá bán. Giá gốc không làm thay đổi số tiền đặt vé của show mới.
+- Quyền lợi: tối đa 8 mục, mỗi mục tối đa 120 ký tự.
+- Khi có vé thu phí, “STK nhận tiền demo” bắt buộc 6–20 chữ số; đây là tài khoản giả lập, không chuyển tiền thật.
+- Vé miễn phí hiển thị lời nhắc khách để lại thông tin nhận QR.
+
+8. KIỂM TRA VÀ GỬI TẠO
+- Kiểm tra thời gian sự kiện, giờ mở/đóng bán, tên, mô tả, địa điểm, số lượng, màu, tài khoản demo, hạng vé và nội dung public.
+- Show phải có ít nhất một hạng vé có phí. Vé miễn phí chỉ nhận hạng 0 đồng, không có giá gốc.
+- Lỗi được hiển thị dưới trường; form cuộn tới lỗi đầu tiên.
+- Nút gửi: “Gửi duyệt sự kiện”; trong khi gửi hiện “Đang gửi duyệt...”.
+- API POST /shows. Payload gồm thông tin sự kiện, lịch bán, giá, số lượng, landing_content, banner và tài khoản demo. Không gửi mô hình promotion hoặc các trường giờ khuyến mãi.
+- API vẫn giữ các trường promo cũ trong schema để đọc dữ liệu lịch sử, nhưng khi tạo show mới không lưu các trường này.
+
+9. XEM TRƯỚC VÀ KẾT QUẢ
+- Xem trước dùng chung giao diện trang khách và cập nhật khi sửa form.
+- Sau khi tạo, show chờ duyệt và chưa mở bán công khai.
+- Kết quả gồm liên kết trang public, mã iframe, nút sao chép và checklist kiểm tra trên điện thoại/desktop, đặt thử vé và quét QR.
+
+10. LƯU Ý CHO CLAUDE
+- Form tạo show chỉ có Show / sự kiện và Vé miễn phí. Voucher là module riêng, không thêm lại vào form này.
+- Không xóa cột promo_start_at/promo_end_at hoặc dữ liệu promotion đã tồn tại.
+- Giữ nhánh tương thích cũ tách riêng, có chú thích deprecated.
+- Giá gốc của show mới chỉ để trình bày; giá backend thu luôn bằng giá bán.
+- QR JWT cũ có thể chứa email người mua trong payload. Việc lập kế hoạch ngừng dùng QR JWT cũ cho vé show còn để xử lý ở giai đoạn sau.
+- Voucher ở các giai đoạn sau chỉ dùng QR Ed25519, không được dùng nhánh JWT cũ. Token voucher không được đưa vào gói đồng bộ gate_devices; endpoint thiết bị cổng phải từ chối voucher ở API và có test riêng.
+- Tài liệu mô tả frontend hiện tại; backend có thể áp dụng thêm kiểm tra.
+
+PHỤ LỤC — KHẢO SÁT / TRUY VẤN DỮ LIỆU LEGACY (CHỈ CHẠY THỦ CÔNG)
+Không chạy các truy vấn này từ ứng dụng. Đối chiếu kết quả trước khi quyết định lưu trữ hay dọn dữ liệu lịch sử.
+
+SQL 1 — Đếm show có ticketModel promotion trong landing_content:
+SELECT COUNT(*) AS promotion_shows
+FROM shows
+WHERE landing_content ->> 'ticketModel' = 'promotion';
+
+SQL 2 — Đếm đơn và vé gắn với show promotion:
+SELECT COUNT(DISTINCT o.id) AS promotion_orders, COUNT(t.id) AS promotion_tickets
+FROM shows s
+LEFT JOIN ticket_orders o ON o.show_id = s.id
+LEFT JOIN tickets t ON t.show_id = s.id
+WHERE s.landing_content ->> 'ticketModel' = 'promotion';
+
+SQL 3 — Liệt kê show có promo_start_at hoặc promo_end_at nhưng không có ticketModel promotion:
+SELECT id, name, start_at
+FROM shows
+WHERE (promo_start_at IS NOT NULL OR promo_end_at IS NOT NULL)
+  AND COALESCE(landing_content ->> 'ticketModel', '') <> 'promotion'
+ORDER BY start_at, id;

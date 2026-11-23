@@ -26,6 +26,13 @@ model User {
   scheduledRentals   Rental[]
   inventoryLogs      InventoryLog[]
   shows              Show[]
+  voucherCampaigns   VoucherCampaign[]
+  voucherStaff       VoucherStoreStaff[]
+  voucherCodesHeld   VoucherCode[] @relation("VoucherCodeHolder")
+  voucherRedemptions VoucherRedemption[]
+  createdGatePairingCodes GatePairingCode[]
+  scanAssignments    ScanAssignment[]
+  managedScanAssignments ScanAssignment[] @relation("ScanAssignmentOwner")
   apiKeys            ApiKey[]
   apiRentals         ApiRentalOrder[]
   externalQrCodes    ExternalQrCode[]
@@ -114,10 +121,18 @@ model Show {
   name          String
   description   String        @db.Text
   bannerUrl     String        @map("banner_url")
+  landingContent Json?       @map("landing_content")
   themeColor    String        @map("theme_color")
   location      String
   startAt       DateTime      @map("start_at")
-  endAt         DateTime?     @map("end_at")
+  endAt         DateTime      @map("end_at")
+  saleStartAt   DateTime?     @map("sale_start_at")
+  saleEndAt     DateTime?     @map("sale_end_at")
+  /// @deprecated Retained for reading historical promotion shows only.
+  promoStartAt  DateTime?     @map("promo_start_at")
+  /// @deprecated Retained for reading historical promotion shows only.
+  promoEndAt    DateTime?     @map("promo_end_at")
+  /// @deprecated Legacy compatibility field; active ticket amounts come from landingContent.ticketTiers.
   ticketPrice   Int           @map("ticket_price")
   totalTickets  Int           @map("total_tickets")
   soldTickets   Int           @default(0) @map("sold_tickets")
@@ -128,6 +143,7 @@ model Show {
   installationStatus String   @default("PENDING") @map("installation_status")
   scannerCount  Int           @default(0) @map("scanner_count")
   installationNote String?    @map("installation_note")
+  offlineKeyStatus String     @default("PENDING") @map("offline_key_status")
   owner         User          @relation(fields: [ownerId], references: [id])
   apiKeys       ApiKey[]
   revokedResources RevokedResource[]
@@ -135,7 +151,9 @@ model Show {
   tickets       Ticket[]
   signingKeys   ShowSigningKey[]
   scanLogs      TicketScanLog[]
+  scanAssignments ScanAssignment[]
   gateDevices   GateDevice[]
+  gatePairingCodes GatePairingCode[]
   gateScans     GateScanEvent[]
   gateAudits    GateScanAudit[]
   createdAt     DateTime      @default(now()) @map("created_at")
@@ -162,6 +180,144 @@ model ShowSigningKey {
   @@map("show_signing_keys")
 }
 
+model VoucherCampaign {
+  id                 String   @id @default(cuid())
+  ownerId            String   @map("owner_id")
+  slug               String   @unique
+  name               String
+  description        String   @db.Text
+  imageUrl           String?  @map("image_url") @db.Text
+  themeColor         String   @default("#18181b") @map("theme_color")
+  discountType       String   @map("discount_type")
+  discountValue      Int?     @map("discount_value")
+  maxDiscount        Int?     @map("max_discount")
+  minimumOrder       Int?     @map("minimum_order")
+  giftDescription    String?  @map("gift_description") @db.Text
+  includedCategories Json?    @map("included_categories")
+  excludedCategories Json?    @map("excluded_categories")
+  allowCombine       Boolean  @default(false) @map("allow_combine")
+  startsAt           DateTime @map("starts_at")
+  endsAt             DateTime @map("ends_at")
+  expiryMode         String   @map("expiry_mode")
+  validUntil         DateTime? @map("valid_until")
+  validDays          Int?     @map("valid_days")
+  dailyStartMinute   Int?     @map("daily_start_minute")
+  dailyEndMinute     Int?     @map("daily_end_minute")
+  totalCodes         Int      @map("total_codes")
+  maxPerPerson       Int      @default(1) @map("max_per_person")
+  usesPerCode        Int      @default(1) @map("uses_per_code")
+  issueMode          String   @map("issue_mode")
+  status             String   @default("DRAFT")
+  issuedCount        Int      @default(0) @map("issued_count")
+  usedCount          Int      @default(0) @map("used_count")
+  createdAt          DateTime @default(now()) @map("created_at")
+  updatedAt          DateTime @updatedAt @map("updated_at")
+  owner              User     @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  stores             VoucherStore[]
+  codes              VoucherCode[]
+  signingKeys        VoucherSigningKey[]
+  redemptions        VoucherRedemption[]
+
+  @@index([ownerId, createdAt])
+  @@index([status, startsAt, endsAt])
+  @@map("voucher_campaigns")
+}
+
+model VoucherStore {
+  id          String   @id @default(cuid())
+  campaignId  String   @map("campaign_id")
+  name        String
+  address     String
+  createdAt   DateTime @default(now()) @map("created_at")
+  campaign    VoucherCampaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  staff       VoucherStoreStaff[]
+  codesHeld   VoucherCode[] @relation("VoucherCodeStoreHolder")
+  redemptions VoucherRedemption[]
+
+  @@index([campaignId])
+  @@map("voucher_stores")
+}
+
+model VoucherStoreStaff {
+  id         String   @id @default(cuid())
+  storeId    String   @map("store_id")
+  userId     String   @map("user_id")
+  createdAt  DateTime @default(now()) @map("created_at")
+  store      VoucherStore @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([storeId, userId])
+  @@index([userId])
+  @@map("voucher_store_staff")
+}
+
+model VoucherSigningKey {
+  id            String   @id @default(cuid())
+  campaignId    String   @map("campaign_id")
+  kid           String   @unique
+  version       Int
+  publicKey     String   @map("public_key") @db.Text
+  privateKeyEnc String   @map("private_key_enc") @db.Text
+  nonce         String   @db.VarChar(24)
+  status        String   @default("ACTIVE")
+  createdAt     DateTime @default(now()) @map("created_at")
+  campaign      VoucherCampaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+
+  @@unique([campaignId, version])
+  @@index([campaignId, status])
+  @@map("voucher_signing_keys")
+}
+
+model VoucherCode {
+  id               String   @id @default(cuid())
+  campaignId       String   @map("campaign_id")
+  jti              String   @unique
+  kid              String
+  qrToken          String   @unique @map("qr_token") @db.Text
+  recipientEmail   String?  @map("recipient_email")
+  recipientPhone   String?  @map("recipient_phone")
+  status           String   @default("ISSUED")
+  expiresAt        DateTime @map("expires_at")
+  useCount         Int      @default(0) @map("use_count")
+  maxUses          Int      @default(1) @map("max_uses")
+  holdExpiresAt    DateTime? @map("hold_expires_at")
+  heldByUserId     String?  @map("held_by_user_id")
+  heldStoreId      String?  @map("held_store_id")
+  createdAt        DateTime @default(now()) @map("created_at")
+  updatedAt        DateTime @updatedAt @map("updated_at")
+  campaign         VoucherCampaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  holder           User?    @relation("VoucherCodeHolder", fields: [heldByUserId], references: [id], onDelete: SetNull)
+  heldStore        VoucherStore? @relation("VoucherCodeStoreHolder", fields: [heldStoreId], references: [id], onDelete: SetNull)
+  redemptions      VoucherRedemption[]
+
+  @@index([campaignId, status, expiresAt])
+  @@index([campaignId, recipientEmail])
+  @@index([campaignId, recipientPhone])
+  @@index([status, holdExpiresAt])
+  @@map("voucher_codes")
+}
+
+model VoucherRedemption {
+  id          String   @id @default(cuid())
+  campaignId  String   @map("campaign_id")
+  codeId      String   @map("code_id")
+  storeId     String   @map("store_id")
+  staffId     String?  @map("staff_id")
+  orderTotal  Int      @map("order_total")
+  discount    Int      @default(0)
+  result      String
+  reason      String?
+  createdAt   DateTime @default(now()) @map("created_at")
+  campaign    VoucherCampaign @relation(fields: [campaignId], references: [id], onDelete: Restrict)
+  code        VoucherCode @relation(fields: [codeId], references: [id], onDelete: Restrict)
+  store       VoucherStore @relation(fields: [storeId], references: [id], onDelete: Restrict)
+  staff       User?    @relation(fields: [staffId], references: [id], onDelete: SetNull)
+
+  @@index([campaignId, createdAt])
+  @@index([storeId, createdAt])
+  @@map("voucher_redemptions")
+}
+
 model TicketOrder {
   id             String            @id @default(cuid())
   showId         String            @map("show_id")
@@ -169,6 +325,7 @@ model TicketOrder {
   buyerEmail     String            @map("buyer_email")
   buyerPhone     String?           @map("buyer_phone")
   buyerNote      String?           @map("buyer_note") @db.Text
+  ticketTier     String            @default("general") @map("ticket_tier")
   quantity       Int
   totalAmount    Int               @map("total_amount")
   platformFee    Int               @map("platform_fee")
@@ -215,6 +372,11 @@ model TicketScanLog {
   tid       String
   showId    String?  @map("show_id")
   gateId    String   @map("gate_id")
+  deviceId  String?  @map("device_id")
+  operatorId String? @map("operator_id")
+  channel   String   @default("hardware")
+  lane      String?
+  latencyMs Int?     @map("latency_ms")
   scannedAt DateTime @default(now()) @map("scanned_at")
   result    String
   reason    String?
@@ -225,11 +387,40 @@ model TicketScanLog {
   @@map("ticket_scan_logs")
 }
 
+model ScanAssignment {
+  id          String    @id @default(cuid())
+  userId      String    @map("user_id")
+  showId      String    @map("show_id")
+  ownerId     String    @map("owner_id")
+  zone        String?
+  tokenHash   String    @unique @map("token_hash")
+  expiresAt   DateTime  @map("expires_at")
+  revokedAt   DateTime? @map("revoked_at")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  show        Show      @relation(fields: [showId], references: [id], onDelete: Cascade)
+  owner       User      @relation("ScanAssignmentOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+
+  @@index([userId, showId, expiresAt])
+  @@index([ownerId, showId, createdAt])
+  @@map("scan_assignments")
+}
+
 model GateDevice {
   id                String    @id @default(cuid())
   showId            String    @map("show_id")
   gateId            String    @map("gate_id")
   tokenHash         String    @unique @map("token_hash")
+  publicKey         String?   @map("public_key") @db.Text
+  pairedAt          DateTime? @map("paired_at")
+  pairingExpiresAt  DateTime? @map("pairing_expires_at")
+  lastHeartbeatAt   DateTime? @map("last_heartbeat_at")
+  deviceTime        DateTime? @map("device_time")
+  firmwareVersion   String?   @map("firmware_version")
+  mode              String    @default("online")
+  lastCounter       BigInt    @default(0) @map("last_counter")
+  challengeNonce    String?   @map("challenge_nonce")
+  challengeExpiresAt DateTime? @map("challenge_expires_at")
   status            String    @default("ACTIVE")
   maxOfflineMinutes Int       @default(30) @map("max_offline_minutes")
   lastSyncAt        DateTime? @map("last_sync_at")
@@ -243,6 +434,22 @@ model GateDevice {
   @@unique([showId, gateId])
   @@index([showId, status])
   @@map("gate_devices")
+}
+
+model GatePairingCode {
+  id          String   @id @default(cuid())
+  showId      String   @map("show_id")
+  gateId      String   @map("gate_id")
+  codeHash    String   @unique @map("code_hash")
+  expiresAt   DateTime @map("expires_at")
+  createdBy   String   @map("created_by")
+  createdAt   DateTime @default(now()) @map("created_at")
+  consumedAt  DateTime? @map("consumed_at")
+  show        Show     @relation(fields: [showId], references: [id], onDelete: Cascade)
+  creator     User     @relation(fields: [createdBy], references: [id], onDelete: Cascade)
+
+  @@index([showId, gateId, expiresAt])
+  @@map("gate_pairing_codes")
 }
 
 model GateScanEvent {

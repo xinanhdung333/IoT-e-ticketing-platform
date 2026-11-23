@@ -38,7 +38,7 @@ export type DashboardData = {
     product?: { name: string; type?: "IOT_MINI" | "IOT_PRO" | "COMPONENT" };
   }>;
   apiRentals: Array<{ id: string; appName: string; website?: string | null; callbackUrl?: string | null; activeUntil?: string | null; pendingRenewalMonths?: number | null; hardwareGates?: number; hardwareUnitPrice?: number; shipping?: { name?: string; phone?: string; address?: string; note?: string } | null; plan: string; duration: number; quota: number; scopes?: string[]; total: number; status: string; apiKeyPrefix?: string | null; signingEnabled?: boolean; billingMode?: string; createUnitPrice?: number; verifyUnitPrice?: number; createdAt?: string }>;
-  shows: Array<{ id: string; slug: string; name: string; status?: string; installationStatus?: string; scannerCount?: number; installationNote?: string | null; soldTickets: number; totalTickets: number; ticketPrice: number; location?: string; startAt?: string; createdAt?: string }>;
+  shows: Array<{ id: string; slug: string; name: string; status?: string; installationStatus?: string; scannerCount?: number; installationNote?: string | null; soldTickets: number; reservedTickets?: number; totalTickets: number; ticketPrice: number; effectivePriceFrom?: number; availableTickets?: number; location?: string; startAt?: string; createdAt?: string }>;
   apiKeys: Array<{ id: string; prefix: string; quota: number; scopes?: string[]; rentalId?: string | null; showId?: string | null; status?: string; isTest?: boolean; allowedIps?: string[]; rateLimit?: number; revokeAt?: string | null; createdAt?: string }>;
   ticketOrders: DashboardTicketOrder[];
   purchasedTicketOrders: DashboardPurchasedTicketOrder[];

@@ -25,6 +25,10 @@ async function bootstrap() {
       "X-API-Explorer",
       "X-Demo-Scan",
       "X-Gate-Token",
+      "X-Device-Signature",
+      "X-Device-Counter",
+      "X-Device-Nonce",
+      "X-Scan-Token",
       "X-CSRF-Token",
       "X-Payment-Expires",
       "X-Payment-Signature"
