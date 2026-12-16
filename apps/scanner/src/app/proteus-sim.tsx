@@ -35,6 +35,7 @@ function dhcpIp(gatewayUrl: string, gateId: string) {
 
 export function ProteusSim() {
   const [cfg, setCfg] = useState<FirmwareConfig>({ ssid: "SmartQR-Hotspot", pass: "matkhauhotspot", gatewayUrl: "http://localhost:8080", gateId: "gate-1", gateKey: "" });
+  const [servoEspIp, setServoEspIp] = useState("");
   const [adminKey, setAdminKey] = useState("");
   const [flash, setFlash] = useState<FlashState>("empty");
   const [flashPct, setFlashPct] = useState(0);
@@ -71,15 +72,27 @@ export function ProteusSim() {
   const serialEnd = useRef<HTMLDivElement>(null);
   const wifiOn = useRef(false);
   const uartQueue = useRef<string[]>([]);
+  const autoQueuedQr = useRef("");
 
   useEffect(() => { pausedRef.current = paused; }, [paused]);
   useEffect(() => { hotspotRef.current = hotspot; }, [hotspot]);
   useEffect(() => { soundRef.current = sound; }, [sound]);
   useEffect(() => { serialEnd.current?.scrollIntoView({ block: "nearest" }); }, [serial]);
+  useEffect(() => {
+    const value = qr.trim();
+    if (value.length < 100 || !value.includes(".") || value === autoQueuedQr.current) return;
+    const timer = window.setTimeout(() => {
+      autoQueuedQr.current = value;
+      if (running) sendToUart(value);
+      else void verifyQrFromWeb(value);
+    }, 2000);
+    return () => window.clearTimeout(timer);
+  }, [qr, running]);
 
   useEffect(() => {
     const lan = loadLanConfig();
     setAdminKey(lan.adminKey);
+    setServoEspIp(window.localStorage.getItem("smartqr_servo_esp_ip") ?? "");
     try {
       const saved = JSON.parse(window.localStorage.getItem(CFG_STORAGE) ?? "null") as FirmwareConfig | null;
       setCfg(saved ?? { ssid: "SmartQR-Hotspot", pass: "matkhauhotspot", gatewayUrl: lan.url, gateId: lan.gateId, gateKey: lan.gateKey });
@@ -92,6 +105,12 @@ export function ProteusSim() {
       try { window.localStorage.setItem(CFG_STORAGE, JSON.stringify(next)); } catch { /* storage blocked */ }
       return next;
     });
+  }
+
+  function updateServoEspIp(value: string) {
+    const normalized = value.trim();
+    setServoEspIp(normalized);
+    try { window.localStorage.setItem("smartqr_servo_esp_ip", normalized); } catch { /* storage blocked */ }
   }
 
   // simulation clock, Proteus-style
@@ -250,6 +269,19 @@ export function ProteusSim() {
       show(l1, l2, `Ve: ${res.tier ?? "general"}`);
       await beep(120, token);
       println("[GATE] Mo barrier 3s");
+      if (servoEspIp.trim()) {
+        try {
+          const base = /^https?:\/\//i.test(servoEspIp.trim()) ? servoEspIp.trim() : `http://${servoEspIp.trim()}`;
+          const actuation = await fetch(`${base.replace(/\/$/, "")}/open`, { method: "POST", mode: "cors", signal: AbortSignal.timeout(2500) });
+          if (!actuation.ok) throw new Error(`HTTP ${actuation.status}`);
+          println(`[SERVO] ESP32 ${servoEspIp}: da nhan lenh mo`, "ok");
+        } catch {
+          println(`[SERVO] Khong goi duoc ESP32 ${servoEspIp}/open`, "err");
+          show("LOI DIEU KHIEN SERVO", "Kiem tra IP/Wi-Fi ESP32");
+          await beep(600, token);
+          return;
+        }
+      }
       setHw(h => ({ ...h, servo: 90 }));
       await delay(3000, token);
       setHw(h => ({ ...h, servo: 0 }));
@@ -331,6 +363,7 @@ export function ProteusSim() {
     setOled(null);
     setWifi({ state: "off", ip: "" });
     wifiOn.current = false;
+    autoQueuedQr.current = "";
   }
 
   function sendToUart(value: string) {
@@ -341,6 +374,40 @@ export function ProteusSim() {
     setHw(h => ({ ...h, uart: true }));
     window.setTimeout(() => setHw(h => ({ ...h, uart: false })), 300);
     uartQueue.current.push(value);
+  }
+
+  async function verifyQrFromWeb(value: string) {
+    const base = cfg.gatewayUrl.replace(/\/$/, "");
+    try {
+      println(`[QR] Tu dong gui ${value.length} ky tu den gateway`);
+      const response = await fetch(`${base}/api/scan`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...(cfg.gateKey ? { "X-Gate-Key": cfg.gateKey } : {}) },
+        body: JSON.stringify({ gate_id: cfg.gateId, qr: value }),
+        signal: AbortSignal.timeout(5000)
+      });
+      const result = await response.json().catch(() => null) as { valid?: boolean; code?: string; message?: string } | null;
+      println(`[HTTP] POST /api/scan -> ${response.status}`);
+      if (!result) throw new Error(`Gateway tra loi HTTP ${response.status}`);
+      if (!result.valid) {
+        const reason = result.code ?? result.message ?? "QR khong hop le";
+        println(`[VE] TU CHOI - ${reason}`, "err");
+        setNote(`Gateway từ chối QR: ${reason}`);
+        return;
+      }
+      println("[VE] HOP LE - MOI VAO", "ok");
+      setNote("QR hợp lệ — đang mở servo.");
+      if (servoEspIp.trim()) {
+        const servoBase = /^https?:\/\//i.test(servoEspIp.trim()) ? servoEspIp.trim() : `http://${servoEspIp.trim()}`;
+        const actuation = await fetch(`${servoBase.replace(/\/$/, "")}/open`, { method: "POST", mode: "cors", signal: AbortSignal.timeout(2500) });
+        if (!actuation.ok) throw new Error(`ESP32 trả HTTP ${actuation.status}`);
+        println(`[SERVO] ESP32 ${servoEspIp}: da nhan lenh mo`, "ok");
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Khong goi duoc gateway";
+      println(`[AUTO] ${message}`, "err");
+      setNote(`Không gửi được request: ${message}`);
+    }
   }
 
   // Hand the device token from the Admin page to the laptop gateway (it saves it and syncs real tickets).
@@ -383,6 +450,7 @@ export function ProteusSim() {
       const reader = new Html5Qrcode("sim-qr-reader");
       const text = await reader.scanFile(file, false);
       setQr(text);
+      autoQueuedQr.current = text.trim();
       sendToUart(text);
     } catch { setNote("Không đọc được QR trong ảnh (dùng PNG/JPG)."); }
   }
@@ -432,6 +500,7 @@ export function ProteusSim() {
               <label className="grid gap-1 font-medium">GATE_ID
                 <select className="rounded border border-zinc-300 px-2 py-1.5" value={cfg.gateId} onChange={e => updateCfg({ gateId: e.target.value })}>{GATES.map(g => <option key={g}>{g}</option>)}</select>
               </label>
+              <label className="grid gap-1 font-medium">IP ESP32 điều khiển servo (để trống = chỉ mô phỏng)<input className="rounded border border-zinc-300 px-2 py-1.5 font-mono" placeholder="vd: 192.168.1.50" value={servoEspIp} onChange={e => updateServoEspIp(e.target.value)} /></label>
               <label className="grid gap-1 font-medium">GATE_KEY (X-Gate-Key)<input className="rounded border border-zinc-300 px-2 py-1.5 font-mono" type="password" value={cfg.gateKey} onChange={e => updateCfg({ gateKey: e.target.value })} /></label>
               {cfg.gateKey.trim().length > 24 && <p className="rounded bg-amber-50 px-2 py-1.5 text-amber-800">Chuỗi này dài như <b>device token</b> của trang Admin. GATE_KEY là khóa ngắn của cổng (in ra khi chạy gateway, ví dụ <code>5A7-L_lR5tEgRYpj</code>). Device token hãy dán vào khung “Liên kết server online” bên dưới.</p>}
               <label className="grid gap-1 font-medium">Admin key của gateway<input className="rounded border border-zinc-300 px-2 py-1.5 font-mono" type="password" value={adminKey} onChange={e => setAdminKey(e.target.value)} /></label>
@@ -476,14 +545,14 @@ export function ProteusSim() {
           <div className="rounded border border-zinc-400 bg-white p-3 shadow-sm">
             <h2 className="mb-2 text-sm font-semibold">U2 · Đầu quét GM65 (UART2)</h2>
             <div id="sim-qr-reader" className="hidden" aria-hidden="true" />
-            <textarea className="h-20 w-full resize-none rounded border border-zinc-300 p-2 font-mono text-[11px]" placeholder="Nội dung QR đưa vào đầu quét" value={qr} onChange={e => setQr(e.target.value)} />
+            <textarea className="h-20 w-full resize-none rounded border border-zinc-300 p-2 font-mono text-[11px]" placeholder="Dán toàn bộ nội dung QR — tự kiểm tra sau khi dán" value={qr} onChange={e => setQr(e.target.value)} />
             <div className="mt-2 flex flex-wrap gap-2">
-              <button className="flex items-center gap-1.5 rounded bg-zinc-900 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50" onClick={() => sendToUart(qr)} disabled={!running || !qr.trim()}>Quét (gửi UART)</button>
               <button className="flex items-center gap-1.5 rounded border border-zinc-300 px-3 py-1.5 text-xs" onClick={pickDemo} disabled={!adminKey}><Ticket size={13} />Vé demo</button>
               <label className="flex cursor-pointer items-center gap-1.5 rounded border border-zinc-300 px-3 py-1.5 text-xs"><ImagePlus size={13} />Ảnh QR
                 <input className="sr-only" type="file" accept="image/png,image/jpeg,image/webp" onChange={e => { void scanImage(e.target.files?.[0]); e.currentTarget.value = ""; }} />
               </label>
             </div>
+            <p className="mt-2 text-[11px] text-zinc-500">Bấm vào ô này rồi quét bằng GM65. Sau 2 giây không nhận thêm ký tự, trang tự gửi request dù mô phỏng đang dừng.</p>
             <p className="mt-2 text-[11px] text-zinc-500">Mẹo: bấm vào đầu quét trên sơ đồ cũng là “quét”. Thử tắt “Điện thoại phát Wi-Fi” để xem cổng báo MẤT KẾT NỐI.</p>
           </div>
 

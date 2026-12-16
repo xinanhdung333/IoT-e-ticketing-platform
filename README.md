@@ -62,6 +62,8 @@ Dừng các container bằng `docker compose down`. Lệnh `docker compose down 
 
 ## Chạy local không Docker
 
+Để cài toàn bộ nền tảng lên Raspberry Pi 4/Raspberry Pi OS 64-bit và chạy native dưới systemd (không Docker), xem [hướng dẫn Raspberry Pi](docs/RASPBERRY_PI_4.md).
+
 Khởi động PostgreSQL và Redis trước (có thể dùng Docker chỉ cho hai database):
 
 ```bash

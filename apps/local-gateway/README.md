@@ -5,7 +5,7 @@
 ```
 [Server online SmartQR :4000]  <-- 4G (có thì đồng bộ, mất thì vẫn quét)
             |
-   Laptop Gateway :8080   (SQLite offline + API check vé + dashboard)
+   Laptop Gateway :2411   (SQLite offline + API check vé + dashboard)
             |  Wi-Fi hotspot điện thoại (khuyên dùng, có sẵn 4G)
             |  hoặc ESP32 phát Wi-Fi (firmware/esp32-ap, không có 4G)
    ---------+-----------------------------
@@ -38,16 +38,22 @@ Lệnh này tạo `gateway-config.json` kèm `admin_key` và `X-Gate-Key` ngẫu
 - dán device token vào `device_token`;
 - sửa `api_url` nếu server không chạy trên chính laptop này.
 
-**3. Lấy IP của laptop trong mạng hotspot.** Khi chạy, gateway in ra dòng `Trong LAN: http://<IP>:8080`. Điền địa chỉ đó vào `GATEWAY_URL` trong firmware cổng rồi nạp. Hotspot điện thoại có thể đổi dải IP sau mỗi lần bật lại; khi đó sửa `GATEWAY_URL` và nạp lại. Nếu dùng ESP32 phát Wi-Fi (dải cố định 192.168.1.x), có thể đặt IP tĩnh cho laptop:
+**3. Lấy IP của laptop trong mạng hotspot.** Khi chạy, gateway in ra dòng `Trong LAN: http://<IP>:2411`. Điền địa chỉ đó vào `GATEWAY_URL` trong firmware cổng rồi nạp. Hotspot điện thoại có thể đổi dải IP sau mỗi lần bật lại; khi đó sửa `GATEWAY_URL` và nạp lại. Nếu dùng ESP32 phát Wi-Fi (dải cố định 192.168.1.x), có thể đặt IP tĩnh cho laptop:
 
 ```powershell
 netsh interface ip set address name="Wi-Fi" static 192.168.1.10 255.255.255.0
 ```
 
-**4. Mở cổng 8080 trên Windows Firewall** để các ESP32 gọi vào được:
+**4. Cho phép cổng 2411 chỉ trên mạng Ethernet.** Gateway lắng nghe `0.0.0.0` để không bị lỗi khi router cấp IP DHCP mới; Windows Firewall giới hạn kết nối vào qua interface Ethernet. Mở PowerShell bằng quyền Administrator và chạy:
 
 ```powershell
-netsh advfirewall firewall add rule name="SmartQR Gateway 8080" dir=in action=allow protocol=TCP localport=8080
+New-NetFirewallRule -DisplayName "SmartQR Gateway 2411 Ethernet" -Direction Inbound -Action Allow -Protocol TCP -LocalPort 2411 -InterfaceAlias "Ethernet" -Profile Any
+```
+
+Nếu đã tạo rule cũ cho mọi mạng, xóa rule cũ để tránh nó mở cổng qua Wi-Fi/VMware:
+
+```powershell
+Remove-NetFirewallRule -DisplayName "SmartQR Gateway 8080" -ErrorAction SilentlyContinue
 ```
 
 ## Chạy
@@ -56,7 +62,10 @@ netsh advfirewall firewall add rule name="SmartQR Gateway 8080" dir=in action=al
 npm run gateway          # ở thư mục gốc, hoặc bấm đúp apps\local-gateway\start-gateway.bat
 ```
 
-- Dashboard: <http://localhost:8080>. Nhập `admin_key` để xem vé, lượt quét, các cổng, và nút *Đồng bộ ngay*.
+- Trên laptop chạy gateway: mở <http://localhost:2411>.
+- Trên máy khác cùng Wi-Fi/LAN: mở `http://<IP-LAN-laptop>:2411` (ví dụ `http://192.168.1.100:2411`). IP cụ thể được in trong cửa sổ gateway ở dòng **Dashboard trong LAN**. Nhập `admin_key` trong `gateway-config.json` để xem dữ liệu và thao tác đồng bộ.
+- Nếu không vào được, kiểm tra hai máy cùng mạng Wi-Fi/LAN, Windows Firewall đã cho phép TCP 2411 trên mạng Private, và laptop không chuyển mạng/chưa đổi IP. Đặt DHCP reservation cho laptop giúp giữ nguyên địa chỉ.
+- Khung **Cảm biến nhiệt độ ESP32** hiển thị lần gửi gần nhất. Firmware mẫu gửi DHT22 mỗi 5 giây tới `POST http://<IP-LAN-laptop>:2411/api/telemetry/temperature` (chỉ để thử telemetry LAN, không cần key); cần cài thư viện Arduino `DHT sensor library` và `Adafruit Unified Sensor`, nối DATA vào GPIO 4 (có thể đổi `PIN_TEMP_SENSOR`). Trạng thái **Đang gửi** nghĩa là gateway nhận telemetry trong vòng 30 giây.
 - Đồng bộ thủ công 1 lần: `node gateway.mjs sync`.
 
 ### Demo khi chưa có show và phần cứng thật
@@ -90,7 +99,7 @@ Mã nguồn hiển thị trong tab `esp32-gate.ino` chính là `firmware/esp32-g
 ## API cho ESP32
 
 ```
-POST http://192.168.1.10:8080/api/scan
+POST http://192.168.1.10:2411/api/scan
 Headers: Content-Type: application/json, X-Gate-Key: <key của cổng>
 Body:    { "gate_id": "gate-1", "qr": "<nội dung QR>" }
 200 ->   { "valid": true, "code": "accepted", "message": "Hợp lệ - mời vào",
@@ -122,7 +131,7 @@ Nạp sketch cổng cho từng ESP32, chỉ đổi `WIFI_SSID`, `WIFI_PASS`, `GA
 
 Ngoài vé show, gateway còn kiểm được mã của **gói thuê API** khi mất Internet.
 
-1. Mở `http://localhost:8080`, nhập admin key.
+1. Mở `http://localhost:2411`, nhập admin key.
 2. Mục **Mã thuê API**: dán API key có quyền `ticket:verify` (`sq_live_...` hoặc `sq_test_...`), bấm **Liên kết**.
 3. Gateway tải khóa công khai Ed25519 của gói thuê và danh sách mã (cứ 30 giây cập nhật phần thay đổi).
 

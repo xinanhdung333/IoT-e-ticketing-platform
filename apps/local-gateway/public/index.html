@@ -5,35 +5,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>SmartQR Laptop Gateway</title>
 <style>
-  :root { --bg:#fafafa; --panel:#fff; --text:#18181b; --muted:#71717a; --line:#e4e4e7; --ok:#047857; --okbg:#ecfdf5; --bad:#b91c1c; --badbg:#fef2f2; --warn:#b45309; --warnbg:#fffbeb; }
-  * { box-sizing: border-box; }
-  body { margin:0; background:var(--bg); color:var(--text); font:14px/1.5 Inter, "Segoe UI", system-ui, sans-serif; }
-  header { display:flex; flex-wrap:wrap; gap:12px; align-items:center; justify-content:space-between; padding:20px 24px; border-bottom:1px solid var(--line); background:var(--panel); }
-  h1 { margin:0; font-size:20px; letter-spacing:-.02em; }
-  h2 { margin:0 0 12px; font-size:15px; }
-  .sub { color:var(--muted); font-size:12px; }
-  main { padding:20px 24px; display:grid; gap:16px; max-width:1280px; margin:0 auto; }
-  .grid { display:grid; gap:16px; grid-template-columns:repeat(auto-fit, minmax(160px, 1fr)); }
-  .two { display:grid; gap:16px; grid-template-columns:minmax(0, 1fr) minmax(0, 1fr); }
-  @media (max-width: 900px) { .two { grid-template-columns:1fr; } }
-  .panel { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:16px; min-width:0; }
-  .stat b { display:block; font-size:22px; letter-spacing:-.02em; }
-  .stat span { color:var(--muted); font-size:12px; text-transform:uppercase; letter-spacing:.06em; }
-  input, select, textarea, button { font:inherit; border:1px solid var(--line); border-radius:8px; padding:8px 10px; background:#fff; color:inherit; }
-  textarea { width:100%; min-height:70px; font-family:ui-monospace, Consolas, monospace; font-size:12px; }
-  button { cursor:pointer; background:#18181b; color:#fff; border-color:#18181b; }
-  button.ghost { background:#fff; color:#18181b; }
-  .row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
-  table { width:100%; border-collapse:collapse; font-size:13px; }
-  th, td { text-align:left; padding:6px 8px; border-bottom:1px solid var(--line); white-space:nowrap; }
-  th { color:var(--muted); font-weight:500; font-size:12px; }
-  .scroll { overflow:auto; max-height:360px; }
-  .pill { display:inline-block; padding:1px 8px; border-radius:999px; font-size:12px; }
-  .ok { background:var(--okbg); color:var(--ok); } .bad { background:var(--badbg); color:var(--bad); } .warn { background:var(--warnbg); color:var(--warn); }
-  .result { margin-top:12px; padding:14px; border-radius:10px; border:1px solid var(--line); display:none; }
-  .result.ok, .result.bad { display:block; }
-  .result b { font-size:18px; display:block; }
-  .mono { font-family:ui-monospace, Consolas, monospace; font-size:12px; }
+  :root{color-scheme:light;--bg:#f4f4f5;--panel:#fff;--text:#18181b;--muted:#71717a;--line:#e4e4e7;--soft:#fafafa;--ok:#047857;--okbg:#ecfdf5;--bad:#b91c1c;--badbg:#fef2f2;--warn:#a16207;--warnbg:#fefce8;--accent:#18181b}
+  *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 Inter,"Segoe UI",system-ui,sans-serif}header{position:sticky;top:0;z-index:5;display:flex;flex-wrap:wrap;gap:16px;align-items:center;justify-content:space-between;padding:16px max(20px,calc((100vw - 1440px)/2));border-bottom:1px solid var(--line);background:rgba(255,255,255,.94);backdrop-filter:blur(12px)}h1{margin:0;font-size:19px;letter-spacing:-.04em}h2{margin:0;font-size:15px;letter-spacing:-.02em}.sub{color:var(--muted);font-size:12px}.mono{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:12px}main{max-width:1440px;margin:0 auto;padding:24px;display:grid;gap:16px}.grid{display:grid;gap:12px;grid-template-columns:repeat(4,minmax(0,1fr))}.two{display:grid;gap:16px;grid-template-columns:minmax(0,1.05fr) minmax(0,.95fr)}.panel{min-width:0;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:18px;box-shadow:0 1px 2px #18181b08}.stat{display:flex;flex-direction:column;gap:7px}.stat b{font-size:25px;line-height:1.15;letter-spacing:-.04em;font-variant-numeric:tabular-nums}.stat span{color:var(--muted);font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.07em}.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.section-head{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;margin-bottom:14px}.section-head .sub{margin-left:auto}.top-nav{display:flex;gap:6px;margin-right:auto}.top-nav a{padding:7px 9px;border-radius:7px;color:#52525b;text-decoration:none;font-size:12px;font-weight:600}.top-nav a:hover{background:#f4f4f5;color:#18181b}#scans,#tickets,#devices{scroll-margin-top:100px}input,select,textarea,button{font:inherit;border:1px solid var(--line);border-radius:8px;padding:9px 11px;background:#fff;color:inherit}input,select{min-height:38px}input:focus,select:focus,textarea:focus{outline:2px solid #a1a1aa;outline-offset:1px}textarea{width:100%;min-height:88px;font:12px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace;resize:vertical}button{cursor:pointer;background:var(--accent);color:#fff;border-color:var(--accent);font-weight:600;transition:background-color .18s,border-color .18s,transform .18s}button:hover{background:#3f3f46;border-color:#3f3f46}button:active{transform:scale(.98)}button:disabled{opacity:.55;cursor:wait}button.ghost{background:#fff;color:var(--text);border-color:var(--line)}button.ghost:hover{background:#f4f4f5}.pill{display:inline-flex;align-items:center;gap:6px;padding:3px 9px;border-radius:999px;font-size:11px;font-weight:600;white-space:nowrap}.ok{background:var(--okbg);color:var(--ok)}.bad{background:var(--badbg);color:var(--bad)}.warn{background:var(--warnbg);color:var(--warn)}.scroll{max-height:380px;overflow:auto;border:1px solid var(--line);border-radius:9px}table{width:100%;border-collapse:collapse;font-size:13px}th,td{text-align:left;padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:middle}th{position:sticky;top:0;background:#fafafa;color:var(--muted);font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.045em;z-index:1}tbody tr:last-child td{border-bottom:0}tbody tr:hover{background:#fafafa}.result{display:none;margin-top:12px;padding:16px;border-radius:10px;border:1px solid var(--line)}.result.ok,.result.bad{display:block}.result b{display:block;font-size:18px;letter-spacing:-.025em}.result.ok{background:var(--okbg);border-color:#a7f3d0;color:#065f46}.result.bad{background:var(--badbg);border-color:#fecaca;color:#991b1b}#syncInfo{padding:0 2px}.sub code{font-size:11px}.scanner-panel{background:var(--panel)}.scanner-panel textarea{margin-top:2px}
+  @media(max-width:900px){.two{grid-template-columns:1fr}.grid{grid-template-columns:repeat(2,minmax(0,1fr))}header{padding:14px 18px}main{padding:18px}}
+  @media(max-width:560px){.top-nav{order:3;width:100%;margin:0}main{padding:12px;gap:12px}.panel{padding:14px}.grid{gap:8px}.stat b{font-size:22px}header{padding:12px;align-items:flex-start}header>.row{width:100%}#adminKey{flex:1;min-width:0}#saveKey,#syncNow{flex:0 0 auto}.section-head{align-items:flex-start}.section-head .sub{width:100%;margin:0}input#q{flex:1;min-width:150px}.scroll{max-height:320px}th,td{padding:9px 10px}}
 </style>
 </head>
 <body>
@@ -42,6 +17,9 @@
     <h1>SmartQR Laptop Gateway</h1>
     <div class="sub">Máy chủ local trong LAN · các cổng ESP32 gọi <span class="mono">POST /api/scan</span></div>
   </div>
+  <nav class="top-nav" aria-label="Điều hướng dashboard">
+    <a href="#devices">Thiết bị</a><a href="#scans">Lượt quét</a><a href="#tickets">Vé</a>
+  </nav>
   <div class="row">
     <span id="online" class="pill warn">Đang kiểm tra…</span>
     <input id="adminKey" type="password" placeholder="Admin key" size="22">
@@ -50,9 +28,26 @@
   </div>
 </header>
 <main>
+  <section class="panel" id="scanSession">
+    <div class="section-head row" style="margin-bottom:0">
+      <div>
+        <h2>Ca quét</h2>
+        <div class="sub" id="scanSessionInfo" aria-live="polite">Ca quét đang đóng. Máy quét sẽ từ chối vé cho đến khi bắt đầu.</div>
+      </div>
+      <div class="row">
+        <span id="scanSessionState" class="pill bad">ĐANG ĐÓNG</span>
+        <button id="startScanBtn">Bắt đầu quét</button>
+        <button id="stopScanBtn" class="ghost" disabled>Kết thúc ca</button>
+      </div>
+    </div>
+  </section>
   <section class="grid" id="stats"></section>
   <div class="sub" id="syncInfo"></div>
-  <section class="panel" style="margin-top:12px">
+  <section class="panel" id="devices">
+    <div class="section-head row"><h2 style="margin:0">Cảm biến nhiệt độ ESP32</h2><span class="sub">Nhận qua REST · cập nhật tự động</span></div>
+    <div id="temperatureRows" class="grid" style="margin-top:12px"><div class="sub">Đang tải dữ liệu cảm biến…</div></div>
+  </section>
+  <section class="panel">
     <h2>Mã thuê API (Smart Pass, mã giảm giá, vé tháng)</h2>
     <div class="sub">Dán API key có quyền <code>ticket:verify</code> của gói thuê. Gateway tải khóa công khai + danh sách mã, cổng LAN quét được cả khi mất mạng; lượt dùng tự đẩy lên server khi có mạng.</div>
     <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:8px">
@@ -64,7 +59,7 @@
   </section>
 
   <section class="two">
-    <div class="panel">
+    <div class="panel scanner-panel">
       <h2>Quét thử (giả lập đầu quét)</h2>
       <div class="row" style="margin-bottom:8px">
         <select id="gateSel"></select>
@@ -72,7 +67,7 @@
         <button id="lookupBtn" class="ghost">Chỉ tra cứu</button>
       </div>
       <textarea id="qr" placeholder="Dán nội dung QR của vé (payload.signature)"></textarea>
-      <div id="result" class="result"></div>
+      <div id="result" class="result" role="status" aria-live="polite"></div>
       <div id="demoBox" style="display:none; margin-top:12px">
         <h2>Vé demo</h2>
         <div class="scroll" style="max-height:200px"><table><thead><tr><th>Người mua</th><th>Hạng</th><th>Trạng thái</th><th></th></tr></thead><tbody id="demoRows"></tbody></table></div>
@@ -84,19 +79,19 @@
     </div>
   </section>
 
-  <section class="panel">
-    <div class="row" style="justify-content:space-between"><h2>Lượt quét gần nhất</h2><span class="sub">tự làm mới 2 giây</span></div>
-    <div class="scroll"><table><thead><tr><th>Giờ</th><th>Cổng</th><th>Kết quả</th><th>Lý do</th><th>Mã vé</th><th>Đồng bộ</th></tr></thead><tbody id="scanRows"></tbody></table></div>
+  <section class="panel" id="scans">
+    <div class="section-head row"><h2>Lượt quét gần nhất</h2><span class="sub">LIVE · cập nhật mỗi giây</span></div>
+    <div class="scroll"><table><thead><tr><th>Giờ</th><th>Cổng</th><th>Kết quả</th><th>Lý do</th><th>Mã vé</th><th>Đồng bộ</th></tr></thead><tbody id="scanRows" aria-live="polite"></tbody></table></div>
   </section>
 
-  <section class="panel">
+  <section class="panel" id="tickets">
     <div class="row" style="margin-bottom:8px">
       <h2 style="margin:0 8px 0 0">Danh sách vé (DB offline)</h2>
       <input id="q" placeholder="Tìm mã vé, tên, mã đơn">
       <select id="status"><option value="">Tất cả</option><option value="unused">Chưa dùng</option><option value="used">Đã dùng</option></select>
       <button id="searchBtn" class="ghost">Tìm</button>
     </div>
-    <div class="scroll"><table><thead><tr><th>Mã vé</th><th>Người mua</th><th>Hạng</th><th>Trạng thái</th><th>Dùng lúc</th><th>Cổng</th></tr></thead><tbody id="ticketRows"></tbody></table></div>
+    <div class="scroll"><table><thead><tr><th>Mã vé</th><th>Người mua</th><th>Hạng</th><th>Trạng thái</th><th>Dùng lúc</th><th>Cổng</th></tr></thead><tbody id="ticketRows" aria-live="polite"></tbody></table></div>
   </section>
 </main>
 <script>
@@ -116,9 +111,23 @@ async function api(path, init = {}) {
 
 function stat(label, value) { return `<div class="panel stat"><span>${esc(label)}</span><b>${esc(value)}</b></div>`; }
 
+function renderScanSession(session = { active: false }) {
+  const active = session.active === true;
+  $("scanSessionState").className = `pill ${active ? "ok" : "bad"}`;
+  $("scanSessionState").textContent = active ? "ĐANG MỞ" : "ĐANG ĐÓNG";
+  $("scanSessionInfo").textContent = active
+    ? `Đang nhận lượt quét · bắt đầu lúc ${time(session.started_at)}`
+    : session.ended_at
+      ? `Đã kết thúc lúc ${time(session.ended_at)} · máy quét đang từ chối vé.`
+      : "Ca quét chưa bắt đầu · máy quét đang từ chối mọi mã.";
+  $("startScanBtn").disabled = active;
+  $("stopScanBtn").disabled = !active;
+}
+
 async function refreshStats() {
   try {
     const s = await api("/api/stats");
+    renderScanSession(s.scan_session);
     $("online").className = "pill " + (s.mode === "demo" ? "warn" : s.server_online ? "ok" : "bad");
     $("online").textContent = s.mode === "demo" ? "Chế độ demo" : s.server_online ? "Server online: kết nối" : "Server online: mất kết nối (vẫn quét được)";
     $("stats").innerHTML = stat("Vé trong DB", s.tickets_total) + stat("Đã vào cổng", s.tickets_used) + stat("Lượt quét", s.scans_total) + stat("Chờ đồng bộ", s.pending_sync) + stat("Khóa show", s.keys) + stat("Vé thu hồi", s.revoked) + stat("Mã thuê API", s.api_codes_total);
@@ -134,9 +143,27 @@ async function refreshStats() {
   }
 }
 
+async function setScanSession(action) {
+  $("startScanBtn").disabled = true;
+  $("stopScanBtn").disabled = true;
+  try {
+    const session = await api("/api/scan-session", { method: "POST", body: JSON.stringify({ action }) });
+    renderScanSession(session);
+  } catch (e) {
+    alert(e.message);
+    refreshStats();
+  }
+}
+
 async function refreshLive() {
   try {
-    const [gates, scans] = await Promise.all([api("/api/gates"), api("/api/scans?limit=60")]);
+    const [gates, scans, temperatures] = await Promise.all([api("/api/gates"), api("/api/scans?limit=60"), api("/api/telemetry/temperature")]);
+    $("temperatureRows").innerHTML = temperatures.map(t => {
+      const age = t.received_at ? Date.now() - Date.parse(t.received_at) : Infinity;
+      const online = age < 30000;
+      const value = t.temperature_c == null ? "Chưa nhận dữ liệu" : `${Number(t.temperature_c).toFixed(1)} °C`;
+      return `<article class="panel stat"><span>${esc(t.gate_id)} · ${online ? "Đang gửi" : t.received_at ? "Mất kết nối" : "Chưa kết nối"}</span><b>${esc(value)}</b><div class="sub">${t.received_at ? `Nhận lúc ${time(t.received_at)}${t.ip ? ` · IP ${esc(t.ip)}` : ""}` : "ESP32 gửi POST /api/telemetry/temperature"}</div></article>`;
+    }).join("") || `<div class="sub">Chưa cấu hình cổng ESP32.</div>`;
     $("gateRows").innerHTML = gates.map(g => `<tr><td>${esc(g.gate_id)}</td><td class="mono">${esc(g.ip || "—")}</td><td>${time(g.last_seen)}</td><td>${g.ok_count}</td><td>${g.fail_count}</td></tr>`).join("") || `<tr><td colspan="5" class="sub">Chưa có cổng nào kết nối</td></tr>`;
     $("scanRows").innerHTML = scans.map(s => `<tr><td>${time(s.scanned_at)}</td><td>${esc(s.gate_id)}</td><td><span class="pill ${s.result === "ACCEPTED" ? "ok" : "bad"}">${s.result === "ACCEPTED" ? "Mời vào" : "Từ chối"}</span></td><td>${esc(s.reason)}</td><td class="mono">${esc((s.tid || "").slice(0, 12))}</td><td>${s.synced ? esc(s.server_result || "đã gửi") : '<span class="pill warn">chờ</span>'}</td></tr>`).join("");
   } catch {}
@@ -160,12 +187,14 @@ async function refreshDemo() {
 function showResult(r) {
   const el = $("result");
   el.className = "result " + (r.valid ? "ok" : "bad");
-  el.innerHTML = `<b>${r.valid ? "✔ " : "✘ "}${esc(r.message)}</b><div class="sub">${esc(r.buyer_name || "")} ${r.tier ? "· " + esc(r.tier) : ""} · ${esc(r.code)} · ${r.ms != null ? r.ms.toFixed(1) + " ms" : ""}</div><div class="mono">OLED: ${esc((r.oled || []).join(" | "))}</div>`;
+  el.innerHTML = `<b>${r.valid ? "âœ” " : "âœ˜ "}${esc(r.message)}</b><div class="sub">${esc(r.buyer_name || "")} ${r.tier ? "· " + esc(r.tier) : ""} · ${esc(r.code)} · ${r.ms != null ? r.ms.toFixed(1) + " ms" : ""}</div><div class="mono">OLED: ${esc((r.oled || []).join(" | "))}</div>`;
 }
 
 $("saveKey").onclick = () => { adminKey = $("adminKey").value.trim(); try { localStorage.setItem("gw_admin_key", adminKey); } catch {} refreshStats(); refreshLive(); searchTickets(); };
+$("startScanBtn").onclick = () => setScanSession("start");
+$("stopScanBtn").onclick = () => setScanSession("stop");
 $("syncNow").onclick = async () => { $("syncNow").disabled = true; try { await api("/api/sync", { method: "POST" }); } catch (e) { alert(e.message); } $("syncNow").disabled = false; refreshStats(); searchTickets(); };
-$("scanBtn").onclick = async () => { try { showResult(await api("/api/scan", { method: "POST", body: JSON.stringify({ gate_id: $("gateSel").value, qr: $("qr").value }) })); } catch (e) { showResult({ valid: false, message: e.message, code: "error" }); } refreshLive(); refreshStats(); };
+$("scanBtn").onclick = async () => { try { showResult(await api("/api/scan", { method: "POST", body: JSON.stringify({ gate_id: $("gateSel").value, qr: $("qr").value }) })); } catch (e) { showResult({ valid: false, message: e.message, code: "error" }); } refreshLive(); refreshStats(); searchTickets(); };
 $("lookupBtn").onclick = async () => { try { showResult(await api("/api/lookup", { method: "POST", body: JSON.stringify({ qr: $("qr").value }) })); } catch (e) { showResult({ valid: false, message: e.message, code: "error" }); } };
 async function linkApi(apiKey) {
   $("apiInfo").textContent = "Đang liên kết…";
@@ -176,11 +205,15 @@ async function linkApi(apiKey) {
 $("apiLink").onclick = () => { const k = $("apiKey").value.trim(); if (k) linkApi(k); };
 $("apiUnlink").onclick = () => linkApi("");
 $("searchBtn").onclick = searchTickets;
+$("status").onchange = searchTickets;
 $("q").onkeydown = e => { if (e.key === "Enter") searchTickets(); };
+let ticketSearchTimer;
+$("q").oninput = () => { clearTimeout(ticketSearchTimer); ticketSearchTimer = setTimeout(searchTickets, 250); };
 
 refreshStats(); refreshLive(); searchTickets();
-setInterval(refreshLive, 2000);
-setInterval(refreshStats, 5000);
+setInterval(refreshLive, 1000);
+setInterval(searchTickets, 1500);
+setInterval(refreshStats, 3000);
 </script>
 </body>
 </html>

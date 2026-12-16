@@ -1,4 +1,4 @@
-==== Fri 11/20/2026 23:08:04.00 ==== 
+==== Wed 12/16/2026 11:20:23.25 ==== 
 [1/4] stop 
 [2/4] migrate deploy 
 npm notice run smart-qr-platform@1.0.0 db:migrate:deploy
@@ -13,16 +13,6 @@ Datasource "db": PostgreSQL database "smartqr", schema "public" at "localhost:54
 
 
 No pending migrations to apply.
-┌─────────────────────────────────────────────────────────┐
-│  Update available 5.22.0 -> 8.0.0-rc.34                 │
-│                                                         │
-│  This is a major update - please follow the guide at    │
-│  https://pris.ly/d/major-version-upgrade                │
-│                                                         │
-│  Run the following to update                            │
-│    npm i --save-dev prisma@latest                       │
-│    npm i @prisma/client@latest                          │
-└─────────────────────────────────────────────────────────┘
 [3/4] generate 
 npm notice run smart-qr-platform@1.0.0 db:generate
 npm notice run npm run db:generate -w @smartqr/database
@@ -31,11 +21,21 @@ npm notice run prisma generate
 Environment variables loaded from .env
 Prisma schema loaded from prisma\schema.prisma
 
-✔ Generated Prisma Client (v5.22.0) to .\..\..\node_modules\@prisma\client in 605ms
+✔ Generated Prisma Client (v5.22.0) to .\..\..\node_modules\@prisma\client in 587ms
 
 Start by importing your Prisma Client (See: https://pris.ly/d/importing-client)
 
-Tip: Need your database queries to be 1000x faster? Accelerate offers you that and more: https://pris.ly/tip-2-accelerate
+Tip: Want to react to database changes in your app as they happen? Discover how with Pulse: https://pris.ly/tip-1-pulse
 
+┌─────────────────────────────────────────────────────────┐
+│  Update available 5.22.0 -> 8.0.0-rc.43                 │
+│                                                         │
+│  This is a major update - please follow the guide at    │
+│  https://pris.ly/d/major-version-upgrade                │
+│                                                         │
+│  Run the following to update                            │
+│    npm i --save-dev prisma@latest                       │
+│    npm i @prisma/client@latest                          │
+└─────────────────────────────────────────────────────────┘
 [4/4] start 
 DONE 

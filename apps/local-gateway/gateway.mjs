@@ -20,10 +20,12 @@ export function loadConfig(file) {
   const config = JSON.parse(fs.readFileSync(file, "utf8"));
   const base = path.dirname(path.resolve(file));
   return {
+    // Listen on all interfaces; Windows Firewall should limit access to Ethernet LAN.
     listen_host: "0.0.0.0",
-    port: 8080,
+    port: 2411,
     push_interval_seconds: 10,
     pull_interval_seconds: 30,
+    // LAN dashboard is same-origin. Add explicit LAN origins only for the separate scanner UI.
     cors_origins: ["http://localhost:3100", "http://127.0.0.1:3100", "http://localhost:3000", "http://127.0.0.1:3000"],
     ...config,
     db_path: config.db_path === ":memory:" ? ":memory:" : path.resolve(base, config.db_path ?? "./data/gateway.sqlite"),
@@ -39,6 +41,7 @@ function safeEqual(a, b) {
 
 export function createGatewayServer(store, sync, config, log = console, { configPath } = {}) {
   const dashboard = fs.readFileSync(path.join(HERE, "public", "index.html"));
+  let scanSession = { active: false, started_at: null, ended_at: null };
 
   function send(res, status, body, headers = {}) {
     const payload = typeof body === "string" || Buffer.isBuffer(body) ? body : JSON.stringify(body);
@@ -87,6 +90,7 @@ export function createGatewayServer(store, sync, config, log = console, { config
         const stats = store.stats();
         return send(res, 200, {
           status: "ok",
+          scan_active: scanSession.active,
           gateway_time: new Date().toISOString(),
           server_online: sync.online,
           mode: stats.mode,
@@ -99,6 +103,19 @@ export function createGatewayServer(store, sync, config, log = console, { config
         });
       }
 
+      // LAN sensor connectivity test. This endpoint accepts telemetry only (no ticket or admin actions).
+      if (req.method === "POST" && url.pathname === "/api/telemetry/temperature") {
+        const body = await readJson(req);
+        const gateId = String(body.gate_id ?? "").trim();
+        const temperature = Number(body.temperature_c);
+        if (!gateId || !Number.isFinite(temperature) || temperature < -55 || temperature > 125) {
+          return send(res, 400, { error: "invalid_telemetry", message: "Cần gate_id và temperature_c từ -55 đến 125°C" });
+        }
+        store.touchGate(gateId, ip);
+        store.set(`temperature:${gateId}`, JSON.stringify({ gate_id: gateId, temperature_c: temperature, received_at: new Date().toISOString(), ip }));
+        return send(res, 200, { ok: true, gate_id: gateId, temperature_c: temperature, received_at: new Date().toISOString() });
+      }
+
       // The hot path for ESP32 gates. All checks hit the local SQLite file only.
       if (req.method === "POST" && url.pathname === "/api/scan") {
         const body = await readJson(req);
@@ -106,11 +123,14 @@ export function createGatewayServer(store, sync, config, log = console, { config
         const qr = String(body.qr ?? body.qr_jwt ?? body.ticket_code ?? "").trim();
         if (!gateId || !qr) return send(res, 400, { valid: false, code: "bad_request", message: "Cần gate_id và qr" });
         if (!gateFor(req, gateId) && !isAdmin(req)) return send(res, 401, { valid: false, code: "gate_unauthorized", message: "Sai X-Gate-Key hoặc cổng chưa khai báo", oled: ["SAI KHOA CONG", gateId.slice(0, 20)] });
+        if (!scanSession.active) return send(res, 423, { valid: false, code: "scan_closed", message: "Ca quét đang đóng. Hãy bắt đầu ca quét trên dashboard trước." });
         store.touchGate(gateId, ip);
         let result = store.check(qr, gateId, { consume: true });
         if (result.code === "not_in_list" && await sync.refreshTicketsIfStale()) {
           // Ticket sold after our last pull: we just refreshed, so check again (the failed attempt stays in the log).
-          result = store.check(qr, gateId, { consume: true });
+          result = scanSession.active
+            ? store.check(qr, gateId, { consume: true })
+            : { valid: false, code: "scan_closed", message: "Ca quét đã kết thúc.", oled: ["CA QUET DONG", "THU LAI VE"], ms: result.ms };
         }
         log.info(`[scan] ${gateId} ${result.valid ? "OK " : "NO "} ${result.code} ${result.tid ?? ""} ${result.ms.toFixed(1)}ms`);
         return send(res, 200, result);
@@ -119,8 +139,28 @@ export function createGatewayServer(store, sync, config, log = console, { config
       // Everything below is for the operator dashboard on the laptop.
       if (url.pathname.startsWith("/api/") && !isAdmin(req)) return send(res, 401, { error: "admin_key_required", message: "Cần X-Admin-Key" });
 
-      if (req.method === "GET" && url.pathname === "/api/stats") return send(res, 200, { ...store.stats(), server_gate_id: config.server_gate_id, server_online: sync.online, sync_enabled: sync.enabled, api_link_enabled: sync.apiEnabled, gates_configured: config.gates.map(gate => ({ id: gate.id, name: gate.name ?? gate.id, ip: gate.ip ?? null })) });
+      if (req.method === "POST" && url.pathname === "/api/scan-session") {
+        const body = await readJson(req);
+        const action = String(body.action ?? "");
+        if (action === "start") {
+          scanSession = { active: true, started_at: new Date().toISOString(), ended_at: null };
+        } else if (action === "stop") {
+          scanSession = { ...scanSession, active: false, ended_at: new Date().toISOString() };
+        } else {
+          return send(res, 400, { error: "invalid_action", message: "action phải là start hoặc stop" });
+        }
+        log.info(`[scan-session] ${scanSession.active ? "started" : "stopped"} ${scanSession.active ? scanSession.started_at : scanSession.ended_at}`);
+        return send(res, 200, scanSession);
+      }
+
+      if (req.method === "GET" && url.pathname === "/api/stats") return send(res, 200, { ...store.stats(), scan_session: scanSession, server_gate_id: config.server_gate_id, server_online: sync.online, sync_enabled: sync.enabled, api_link_enabled: sync.apiEnabled, gates_configured: config.gates.map(gate => ({ id: gate.id, name: gate.name ?? gate.id, ip: gate.ip ?? null })) });
       if (req.method === "GET" && url.pathname === "/api/gates") return send(res, 200, store.gates());
+      if (req.method === "GET" && url.pathname === "/api/telemetry/temperature") {
+        return send(res, 200, config.gates.map(gate => {
+          const raw = store.get(`temperature:${gate.id}`);
+          return raw ? JSON.parse(raw) : { gate_id: gate.id, temperature_c: null, received_at: null };
+        }));
+      }
       if (req.method === "GET" && url.pathname === "/api/scans") return send(res, 200, store.recentScans({ gate: url.searchParams.get("gate") ?? "", limit: url.searchParams.get("limit") }));
       if (req.method === "GET" && url.pathname === "/api/tickets") return send(res, 200, store.searchTickets({ q: url.searchParams.get("q") ?? "", status: url.searchParams.get("status") ?? "", limit: url.searchParams.get("limit") }));
       if (req.method === "POST" && url.pathname === "/api/lookup") {
@@ -211,8 +251,15 @@ function explainSyncError(error, apiUrl) {
 // ---------------- commands ----------------
 function randomKey(bytes = 18) { return crypto.randomBytes(bytes).toString("base64url"); }
 
-function lanAddresses() {
-  return Object.values(os.networkInterfaces()).flat().filter(item => item && item.family === "IPv4" && !item.internal).map(item => item.address);
+export function lanAddresses(interfaces = os.networkInterfaces()) {
+  const entries = Object.entries(interfaces).flatMap(([name, items]) => (items ?? [])
+    .filter(item => item && item.family === "IPv4" && !item.internal)
+    .map(item => ({ name, address: item.address })));
+  // Prefer the wired Ethernet adapter for LAN-connected ESP32 gates. Keep all
+  // other addresses listed after it for users connecting over another network.
+  const preferred = entries.filter(({ name }) => /ethernet/i.test(name) && !/vmware|virtual|vethernet/i.test(name));
+  const selected = preferred.length ? [...preferred, ...entries.filter(entry => !preferred.includes(entry))] : entries;
+  return [...new Set(selected.map(({ address }) => address))];
 }
 
 function cmdInit(configPath) {
@@ -283,7 +330,10 @@ async function main(argv) {
   server.listen(config.port, config.listen_host, () => {
     console.log(`SmartQR Laptop Gateway đang chạy cổng ${config.port}`);
     console.log(`  Dashboard: http://localhost:${config.port}`);
-    for (const address of lanAddresses()) console.log(`  Trong LAN: http://${address}:${config.port}  (ESP32 gọi POST /api/scan)`);
+    const addresses = lanAddresses();
+    for (const address of addresses) console.log(`  Dashboard trong LAN: http://${address}:${config.port}`);
+    if (addresses.length) console.log(`  ESP32 API (chọn IP cùng mạng Wi-Fi với ESP32): POST http://${addresses[0]}:${config.port}/api/scan`);
+    else console.log(`  ESP32 API: POST http://<IP-LAN-laptop>:${config.port}/api/scan`);
     console.log(`  Chế độ: ${store.get("mode") === "demo" ? "DEMO (không đồng bộ)" : sync.enabled ? `đồng bộ với ${config.api_url}` : "chưa có device_token - chỉ chạy offline"}`);
   });
   sync.start();

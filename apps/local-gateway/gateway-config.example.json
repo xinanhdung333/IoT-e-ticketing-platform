@@ -1,6 +1,6 @@
 {
   "listen_host": "0.0.0.0",
-  "port": 8080,
+  "port": 2411,
   "api_url": "http://localhost:4000",
   "server_gate_id": "lan-gateway",
   "device_token": "",
