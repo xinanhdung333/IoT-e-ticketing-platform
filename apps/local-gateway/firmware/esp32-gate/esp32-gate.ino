@@ -9,7 +9,6 @@
 #include <Preferences.h>
 #include <Ed25519.h>
 #include <mbedtls/sha256.h>
-#include <DHT.h>
 
 // ====== CẤU HÌNH (đổi rồi nạp lại cho từng cổng) ======
 const char* WIFI_SSID   = "SmartQR-Hotspot";      // tên hotspot điện thoại
@@ -25,10 +24,6 @@ const char* PAIRING_CODE = "";
 const int QR_RX = 16, QR_TX = 17;             // GM65 UART 9600
 const int PIN_SERVO = 18, PIN_BUZZER = 19;
 const int PIN_LED_R = 25, PIN_LED_G = 26, PIN_LED_B = 27;
-// Test sensor (DHT22). Set the GPIO to match your wiring, or set SENSOR_TYPE to DHT11.
-const int PIN_TEMP_SENSOR = 4;
-#define SENSOR_TYPE DHT22
-const char* TEMP_SENSOR_TYPE = "DHT22";
 const int SERVO_CLOSED = 0, SERVO_OPEN = 90, OPEN_MS = 3000;
 const uint32_t SAME_QR_COOLDOWN_MS = 5000;
 
@@ -38,13 +33,11 @@ bool gatewayUp = false;
 bool onlineMode = false;
 uint32_t okToday = 0, lastHealth = 0;
 Preferences gatePrefs;
-DHT tempSensor(PIN_TEMP_SENSOR, SENSOR_TYPE);
 String lastScannedQr;
 uint32_t lastScannedAt = 0;
 uint8_t devicePrivateKey[32], devicePublicKey[32];
 String deviceToken, deviceNonce;
 uint64_t requestCounter = 0;
-uint32_t lastTemperaturePost = 0;
 
 void led(bool r, bool g, bool b) { digitalWrite(PIN_LED_R, r); digitalWrite(PIN_LED_G, g); digitalWrite(PIN_LED_B, b); }
 void beep(int ms) { digitalWrite(PIN_BUZZER, HIGH); delay(ms); digitalWrite(PIN_BUZZER, LOW); }
@@ -87,28 +80,6 @@ void checkHealth() {
   http.begin(String(GATEWAY_URL) + "/api/health?gate_id=" + GATE_ID);
   http.addHeader("X-Gate-Key", GATE_KEY);
   gatewayUp = http.GET() == 200;
-  http.end();
-}
-
-void postTemperature() {
-  if (WiFi.status() != WL_CONNECTED) return;
-  float temperature = tempSensor.readTemperature();
-  if (isnan(temperature)) {
-    Serial.println("[TEMP] Khong doc duoc cam bien; kiem tra DHT va GPIO");
-    return;
-  }
-  JsonDocument body;
-  body["gate_id"] = GATE_ID;
-  body["temperature_c"] = temperature;
-  body["sensor"] = TEMP_SENSOR_TYPE;
-  String json;
-  serializeJson(body, json);
-  HTTPClient http;
-  http.setTimeout(3000);
-  if (!http.begin(String(GATEWAY_URL) + "/api/telemetry/temperature")) return;
-  http.addHeader("Content-Type", "application/json");
-  int code = http.POST(json);
-  Serial.printf("[TEMP] %.1f C -> POST /api/telemetry/temperature (%d)\n", temperature, code);
   http.end();
 }
 
@@ -273,7 +244,6 @@ void setup() {
   barrier.attach(PIN_SERVO);
   barrier.write(SERVO_CLOSED);
   oled.begin();
-  tempSensor.begin();
   gatePrefs.begin("smartqr-gate", false);
   onlineMode = API_URL[0] != 0;
   deviceToken = gatePrefs.getString("token", ""); deviceNonce = gatePrefs.getString("nonce", "");
@@ -346,9 +316,5 @@ void loop() {
       Serial.printf("[HEALTH] Gateway %s\n", gatewayUp ? "OK" : "MAT KET NOI");
       idle();
     }
-  }
-  if (!onlineMode && millis() - lastTemperaturePost > 5000) {
-    lastTemperaturePost = millis();
-    postTemperature();
   }
 }

@@ -1,7 +1,7 @@
 import { notFound } from "next/navigation";
 import VoucherClaimForm from "./voucher-claim-form";
 
-const apiUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000";
+const apiUrl = process.env.SMARTQR_API_ORIGIN || "http://127.0.0.1:4000";
 export default async function VoucherPublicPage({ params, searchParams }: { params: { slug: string }; searchParams: { voucher?: string } }) {
   const response = await fetch(`${apiUrl}/api/v1/vouchers/public/${encodeURIComponent(params.slug)}`, { cache: "no-store" });
   if (!response.ok) notFound();

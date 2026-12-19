@@ -4,7 +4,7 @@ const nextConfig = {
   async rewrites() {
     return [
       { source: "/", destination: "/landing/index.html" },
-      { source: "/_api/:path*", destination: `${process.env.SMARTQR_API_ORIGIN || "http://localhost:4000"}/:path*` }
+      { source: "/backend/:path*", destination: `${process.env.SMARTQR_API_ORIGIN || "http://127.0.0.1:4000"}/:path*` }
     ];
   }
 };

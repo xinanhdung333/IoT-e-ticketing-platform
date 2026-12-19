@@ -34,7 +34,7 @@ function dhcpIp(gatewayUrl: string, gateId: string) {
 }
 
 export function ProteusSim() {
-  const [cfg, setCfg] = useState<FirmwareConfig>({ ssid: "SmartQR-Hotspot", pass: "matkhauhotspot", gatewayUrl: "http://localhost:8080", gateId: "gate-1", gateKey: "" });
+  const [cfg, setCfg] = useState<FirmwareConfig>({ ssid: "SmartQR-Hotspot", pass: "matkhauhotspot", gatewayUrl: "http://localhost:2411", gateId: "gate-1", gateKey: "" });
   const [servoEspIp, setServoEspIp] = useState("");
   const [adminKey, setAdminKey] = useState("");
   const [flash, setFlash] = useState<FlashState>("empty");
@@ -609,7 +609,7 @@ function Schematic({ showName, hw, oled, header, gateId, running, wifi, hotspot,
         <text x="32" y="72" fill="#64748b">+ 4G cho laptop</text>
         <rect x="200" y="20" width="230" height="78" rx="6" fill="#fff" stroke="#334155" />
         <text x="212" y="40" fontWeight="700" fill="#0f172a">💻 Laptop Gateway</text>
-        <text x="212" y="56" fill="#475569">SQLite + API :8080</text>
+        <text x="212" y="56" fill="#475569">SQLite + API :2411</text>
         <text x="212" y="72" fill={header.online && running ? "#047857" : "#b91c1c"}>{running ? (header.online ? "ESP32 thấy gateway" : "chưa thấy gateway") : "—"}</text>
         <text x="212" y="89" fill="#7c2d12" fontWeight="700">{showName ? `Show: ${showName.length > 26 ? showName.slice(0, 25) + "…" : showName}` : "Show: chưa đồng bộ"}</text>
         <path d="M170 51 H200" stroke={hotspot ? "#0284c7" : "#cbd5e1"} strokeWidth="2" strokeDasharray="4 4" />

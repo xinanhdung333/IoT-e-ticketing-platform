@@ -7,6 +7,7 @@ export class SyncWorker {
     this.config = config;
     this.log = log;
     this.online = false;
+    this.hasCheckedOnline = false;
     this.running = false;
     this.lastTicketsPullMs = 0;
   }
@@ -110,9 +111,11 @@ export class SyncWorker {
   async pullTickets() {
     let since = this.store.get("tickets_since");
     let pages = 0;
+    let pulled = 0;
     for (;;) {
       const data = await this.request(`/tickets${since ? `?since=${encodeURIComponent(since)}` : ""}`);
       this.store.applyTickets(data.tickets ?? []);
+      pulled += (data.tickets ?? []).length;
       since = data.next_since;
       this.store.set("tickets_since", since);
       pages += 1;
@@ -120,6 +123,7 @@ export class SyncWorker {
     }
     this.lastTicketsPullMs = Date.now();
     this.store.set("last_tickets_pull_at", new Date().toISOString());
+    if (pulled) this.log.info(`[ticket-sync] gateway ${this.config.server_gate_id}: received ${pulled} ticket(s) in ${pages} page(s)`);
   }
 
   // Called when a gate shows a validly signed ticket that is not in the local list yet
@@ -192,18 +196,25 @@ export class SyncWorker {
     for (const event of events) if (event.tid && byTid.has(event.tid)) serverResults.set(event.event_id, byTid.get(event.tid));
     this.store.markSynced(result.processed_event_ids ?? [], serverResults);
     this.store.set("last_push_at", new Date().toISOString());
+    const processed = new Set(result.processed_event_ids ?? []);
+    const perGate = new Map();
+    for (const event of events) if (processed.has(event.event_id)) perGate.set(event.reason.split(":")[1] ?? "unknown", (perGate.get(event.reason.split(":")[1] ?? "unknown") ?? 0) + 1);
+    for (const [gateId, count] of perGate) this.log.info(`[ticket-sync] ${gateId} synced ${count} scan event(s) via gateway ${this.config.server_gate_id}`);
     if (result.conflicts?.length) this.log.warn(`[sync] ${result.conflicts.length} vé bị quét trùng giữa gateway và nơi khác`);
     this.markOnline();
   }
 
   markOnline() {
+    if (this.hasCheckedOnline && !this.online) this.log.info(`[connectivity] server connection restored for gateway ${this.config.server_gate_id}`);
     this.online = true;
+    this.hasCheckedOnline = true;
     this.store.set("last_online_at", new Date().toISOString());
     this.store.set("last_sync_error", null);
   }
 
   markOffline(error) {
-    if (this.online) this.log.warn(`[sync] mất kết nối server online: ${error.message}`);
+    if (this.online || !this.hasCheckedOnline) this.log.warn(`${error.status ? "[sync] server rejected gateway sync" : "[connectivity] server connection lost"} for gateway ${this.config.server_gate_id}: ${error.message}`);
+    this.hasCheckedOnline = true;
     this.online = false;
     this.store.set("last_sync_error", error.message);
   }

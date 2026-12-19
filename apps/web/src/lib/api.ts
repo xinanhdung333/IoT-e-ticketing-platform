@@ -1,5 +1,5 @@
-export const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000";
-export const SOCKET_URL = process.env.NEXT_PUBLIC_SOCKET_URL || API_URL;
+export const API_URL = process.env.NEXT_PUBLIC_API_URL || (typeof window !== "undefined" ? "/backend" : process.env.SMARTQR_API_ORIGIN || "http://127.0.0.1:4000");
+export const SOCKET_URL = process.env.NEXT_PUBLIC_SOCKET_URL || "";
 export const SCANNER_URL = process.env.NEXT_PUBLIC_SCANNER_URL || "http://localhost:3100";
 
 export class NetworkError extends Error {}

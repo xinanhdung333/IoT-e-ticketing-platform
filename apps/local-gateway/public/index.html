@@ -7,8 +7,10 @@
 <style>
   :root{color-scheme:light;--bg:#f4f4f5;--panel:#fff;--text:#18181b;--muted:#71717a;--line:#e4e4e7;--soft:#fafafa;--ok:#047857;--okbg:#ecfdf5;--bad:#b91c1c;--badbg:#fef2f2;--warn:#a16207;--warnbg:#fefce8;--accent:#18181b}
   *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 Inter,"Segoe UI",system-ui,sans-serif}header{position:sticky;top:0;z-index:5;display:flex;flex-wrap:wrap;gap:16px;align-items:center;justify-content:space-between;padding:16px max(20px,calc((100vw - 1440px)/2));border-bottom:1px solid var(--line);background:rgba(255,255,255,.94);backdrop-filter:blur(12px)}h1{margin:0;font-size:19px;letter-spacing:-.04em}h2{margin:0;font-size:15px;letter-spacing:-.02em}.sub{color:var(--muted);font-size:12px}.mono{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:12px}main{max-width:1440px;margin:0 auto;padding:24px;display:grid;gap:16px}.grid{display:grid;gap:12px;grid-template-columns:repeat(4,minmax(0,1fr))}.two{display:grid;gap:16px;grid-template-columns:minmax(0,1.05fr) minmax(0,.95fr)}.panel{min-width:0;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:18px;box-shadow:0 1px 2px #18181b08}.stat{display:flex;flex-direction:column;gap:7px}.stat b{font-size:25px;line-height:1.15;letter-spacing:-.04em;font-variant-numeric:tabular-nums}.stat span{color:var(--muted);font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.07em}.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.section-head{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;margin-bottom:14px}.section-head .sub{margin-left:auto}.top-nav{display:flex;gap:6px;margin-right:auto}.top-nav a{padding:7px 9px;border-radius:7px;color:#52525b;text-decoration:none;font-size:12px;font-weight:600}.top-nav a:hover{background:#f4f4f5;color:#18181b}#scans,#tickets,#devices{scroll-margin-top:100px}input,select,textarea,button{font:inherit;border:1px solid var(--line);border-radius:8px;padding:9px 11px;background:#fff;color:inherit}input,select{min-height:38px}input:focus,select:focus,textarea:focus{outline:2px solid #a1a1aa;outline-offset:1px}textarea{width:100%;min-height:88px;font:12px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace;resize:vertical}button{cursor:pointer;background:var(--accent);color:#fff;border-color:var(--accent);font-weight:600;transition:background-color .18s,border-color .18s,transform .18s}button:hover{background:#3f3f46;border-color:#3f3f46}button:active{transform:scale(.98)}button:disabled{opacity:.55;cursor:wait}button.ghost{background:#fff;color:var(--text);border-color:var(--line)}button.ghost:hover{background:#f4f4f5}.pill{display:inline-flex;align-items:center;gap:6px;padding:3px 9px;border-radius:999px;font-size:11px;font-weight:600;white-space:nowrap}.ok{background:var(--okbg);color:var(--ok)}.bad{background:var(--badbg);color:var(--bad)}.warn{background:var(--warnbg);color:var(--warn)}.scroll{max-height:380px;overflow:auto;border:1px solid var(--line);border-radius:9px}table{width:100%;border-collapse:collapse;font-size:13px}th,td{text-align:left;padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:middle}th{position:sticky;top:0;background:#fafafa;color:var(--muted);font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.045em;z-index:1}tbody tr:last-child td{border-bottom:0}tbody tr:hover{background:#fafafa}.result{display:none;margin-top:12px;padding:16px;border-radius:10px;border:1px solid var(--line)}.result.ok,.result.bad{display:block}.result b{display:block;font-size:18px;letter-spacing:-.025em}.result.ok{background:var(--okbg);border-color:#a7f3d0;color:#065f46}.result.bad{background:var(--badbg);border-color:#fecaca;color:#991b1b}#syncInfo{padding:0 2px}.sub code{font-size:11px}.scanner-panel{background:var(--panel)}.scanner-panel textarea{margin-top:2px}
+  .show-card{display:grid;grid-template-columns:minmax(220px,.8fr) minmax(0,1.2fr);gap:22px;align-items:center;overflow:hidden}.show-card[hidden],#showBanner[hidden]{display:none}.show-card img{display:block;width:100%;max-height:300px;min-height:160px;object-fit:cover;border-radius:9px;background:#f4f4f5}.show-copy h2{font-size:24px;line-height:1.2;letter-spacing:-.04em}.show-copy .sub{margin-top:8px}
+  header{display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:18px;row-gap:8px;padding-top:12px;padding-bottom:10px}.top-nav{grid-column:1/-1;grid-row:2;display:flex;flex-wrap:nowrap;gap:4px;min-width:0;width:100%;margin:0;overflow-x:auto;border-top:1px solid var(--line);padding-top:7px}.top-nav .tab-button{flex:0 0 auto;padding:7px 10px;background:transparent;color:#52525b;border-color:transparent;white-space:nowrap}.top-nav .tab-button:hover{background:#f4f4f5;color:#18181b}.top-nav .tab-button.active{background:#18181b;color:#fff;border-color:#18181b}.tab-page[hidden]{display:none!important}main{gap:12px;padding-top:18px}.show-card{grid-template-columns:minmax(180px,.7fr) minmax(0,1.3fr);gap:18px}.show-card img{max-height:220px;min-height:130px}
   @media(max-width:900px){.two{grid-template-columns:1fr}.grid{grid-template-columns:repeat(2,minmax(0,1fr))}header{padding:14px 18px}main{padding:18px}}
-  @media(max-width:560px){.top-nav{order:3;width:100%;margin:0}main{padding:12px;gap:12px}.panel{padding:14px}.grid{gap:8px}.stat b{font-size:22px}header{padding:12px;align-items:flex-start}header>.row{width:100%}#adminKey{flex:1;min-width:0}#saveKey,#syncNow{flex:0 0 auto}.section-head{align-items:flex-start}.section-head .sub{width:100%;margin:0}input#q{flex:1;min-width:150px}.scroll{max-height:320px}th,td{padding:9px 10px}}
+  @media(max-width:560px){main{padding:12px;gap:10px}.panel{padding:14px}.grid{gap:8px}.stat b{font-size:22px}header{grid-template-columns:1fr;padding:10px 12px;align-items:start;gap:8px}header>.row{width:100%}.top-nav{grid-column:1;grid-row:auto;width:100%;margin:0;padding-top:6px}#adminKey{flex:1;min-width:0}#saveKey,#syncNow{flex:0 0 auto}.section-head{align-items:flex-start}.section-head .sub{width:100%;margin:0}input#q{flex:1;min-width:150px}.scroll{max-height:320px}th,td{padding:9px 10px}.show-card{grid-template-columns:1fr;gap:12px}.show-card img{max-height:170px;min-height:110px}.show-copy h2{font-size:20px}}
 </style>
 </head>
 <body>
@@ -17,8 +19,13 @@
     <h1>SmartQR Laptop Gateway</h1>
     <div class="sub">Máy chủ local trong LAN · các cổng ESP32 gọi <span class="mono">POST /api/scan</span></div>
   </div>
-  <nav class="top-nav" aria-label="Điều hướng dashboard">
-    <a href="#devices">Thiết bị</a><a href="#scans">Lượt quét</a><a href="#tickets">Vé</a>
+  <nav class="top-nav" aria-label="Dashboard navigation" role="tablist">
+    <button class="tab-button active" type="button" role="tab" aria-selected="true" data-tab="overview">T&#7893;ng quan</button>
+    <button class="tab-button" type="button" role="tab" aria-selected="false" data-tab="tickets">Qu&#7843;n l&#253; v&#233;</button>
+    <button class="tab-button" type="button" role="tab" aria-selected="false" data-tab="esp">ESP & thi&#7871;t b&#7883;</button>
+    <button class="tab-button" type="button" role="tab" aria-selected="false" data-tab="network">M&#7841;ng</button>
+    <button class="tab-button" type="button" role="tab" aria-selected="false" data-tab="time">Gi&#7901; h&#7879; th&#7889;ng</button>
+    <button class="tab-button" type="button" role="tab" aria-selected="false" data-tab="logs">Nh&#7853;t k&#253;</button>
   </nav>
   <div class="row">
     <span id="online" class="pill warn">Đang kiểm tra…</span>
@@ -28,7 +35,7 @@
   </div>
 </header>
 <main>
-  <section class="panel" id="scanSession">
+  <section class="panel tab-page" data-page="overview" id="scanSession">
     <div class="section-head row" style="margin-bottom:0">
       <div>
         <h2>Ca quét</h2>
@@ -41,13 +48,13 @@
       </div>
     </div>
   </section>
-  <section class="grid" id="stats"></section>
-  <div class="sub" id="syncInfo"></div>
-  <section class="panel" id="devices">
-    <div class="section-head row"><h2 style="margin:0">Cảm biến nhiệt độ ESP32</h2><span class="sub">Nhận qua REST · cập nhật tự động</span></div>
-    <div id="temperatureRows" class="grid" style="margin-top:12px"><div class="sub">Đang tải dữ liệu cảm biến…</div></div>
+  <section class="grid tab-page" data-page="overview" id="stats"></section>
+  <div class="sub tab-page" data-page="overview" id="syncInfo"></div>
+  <section class="panel show-card tab-page" data-page="overview" id="showCard" hidden aria-live="polite">
+    <img id="showBanner" alt="Ảnh bìa chương trình">
+    <div class="show-copy"><div class="sub">SHOW ĐANG ĐỒNG BỘ</div><h2 id="showTitle"></h2><div class="sub" id="showLocation"></div></div>
   </section>
-  <section class="panel">
+  <section class="panel tab-page" data-page="network" id="apiRentalPanel">
     <h2>Mã thuê API (Smart Pass, mã giảm giá, vé tháng)</h2>
     <div class="sub">Dán API key có quyền <code>ticket:verify</code> của gói thuê. Gateway tải khóa công khai + danh sách mã, cổng LAN quét được cả khi mất mạng; lượt dùng tự đẩy lên server khi có mạng.</div>
     <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:8px">
@@ -58,7 +65,7 @@
     <div class="sub" id="apiInfo" style="margin-top:6px"></div>
   </section>
 
-  <section class="two">
+  <section class="two tab-page" data-page="esp" id="espPage">
     <div class="panel scanner-panel">
       <h2>Quét thử (giả lập đầu quét)</h2>
       <div class="row" style="margin-bottom:8px">
@@ -73,18 +80,29 @@
         <div class="scroll" style="max-height:200px"><table><thead><tr><th>Người mua</th><th>Hạng</th><th>Trạng thái</th><th></th></tr></thead><tbody id="demoRows"></tbody></table></div>
       </div>
     </div>
-    <div class="panel">
-      <h2>Các cổng</h2>
+    <div class="panel" id="devices">
+      <div class="section-head"><h2>ESP32 devices</h2><span class="sub" id="deviceSummary">Checking heartbeat...</span></div>
       <div class="scroll"><table><thead><tr><th>Cổng</th><th>IP</th><th>Lần cuối</th><th>Hợp lệ</th><th>Từ chối</th></tr></thead><tbody id="gateRows"></tbody></table></div>
     </div>
   </section>
 
-  <section class="panel" id="scans">
-    <div class="section-head row"><h2>Lượt quét gần nhất</h2><span class="sub">LIVE · cập nhật mỗi giây</span></div>
-    <div class="scroll"><table><thead><tr><th>Giờ</th><th>Cổng</th><th>Kết quả</th><th>Lý do</th><th>Mã vé</th><th>Đồng bộ</th></tr></thead><tbody id="scanRows" aria-live="polite"></tbody></table></div>
+  <div class="row tab-page" data-page="logs" role="tablist" aria-label="Log type">
+    <button class="ghost log-tab-button" type="button" role="tab" aria-selected="true" data-log-tab="gatewayLogs">Gateway logs</button>
+    <button class="ghost log-tab-button" type="button" role="tab" aria-selected="false" data-log-tab="scanHistory">Scan history</button>
+  </div>
+  <section class="panel tab-page log-subpage" data-log-page="gatewayLogs" data-page="logs" id="systemLogsPanel">
+    <div class="section-head row"><h2>Gateway logs</h2><span class="sub">HTTP, sync, connectivity and errors saved in SQLite</span><button class="ghost" id="refreshSystemLogs">Refresh</button></div>
+    <div class="scroll"><table><thead><tr><th>Time</th><th>Level</th><th>Message</th></tr></thead><tbody id="systemLogRows"></tbody></table></div>
+    <div class="row" style="justify-content:space-between;margin-top:12px"><span class="sub" id="systemLogPageInfo">Loading gateway logs...</span><button class="ghost" id="loadOlderSystemLogs">Load older logs</button></div>
+  </section>
+  <section class="panel tab-page log-subpage" data-log-page="scanHistory" data-page="logs" id="scans" hidden>
+    <div class="section-head row"><h2>Scan history</h2><span class="sub">Saved locally ? paginated</span><button class="ghost" id="refreshScanLogs">Refresh</button></div>
+    <div class="scroll"><table><thead><tr><th>Ngày giờ</th><th>Cổng</th><th>Kết quả</th><th>Lý do</th><th>Mã vé</th><th>Đồng bộ</th></tr></thead><tbody id="scanRows" aria-live="polite"></tbody></table></div>
+
+    <div class="row" style="justify-content:space-between;margin-top:12px"><span class="sub" id="logPageInfo">Loading scan history...</span><div class="row"><button class="ghost" id="prevScanPage" disabled>Previous</button><span class="sub" id="scanPageNumber">Page 1</span><button class="ghost" id="nextScanPage" disabled>Next</button></div></div>
   </section>
 
-  <section class="panel" id="tickets">
+  <section class="panel tab-page" data-page="tickets" id="tickets">
     <div class="row" style="margin-bottom:8px">
       <h2 style="margin:0 8px 0 0">Danh sách vé (DB offline)</h2>
       <input id="q" placeholder="Tìm mã vé, tên, mã đơn">
@@ -93,6 +111,17 @@
     </div>
     <div class="scroll"><table><thead><tr><th>Mã vé</th><th>Người mua</th><th>Hạng</th><th>Trạng thái</th><th>Dùng lúc</th><th>Cổng</th></tr></thead><tbody id="ticketRows" aria-live="polite"></tbody></table></div>
   </section>
+  <section class="panel tab-page" data-page="network" id="networkPage">
+    <div class="section-head"><h2>Network and connection</h2><span class="sub" id="systemRefresh">Reading host status...</span></div>
+    <div class="grid" id="networkStats"></div>
+    <div class="scroll" style="margin-top:14px"><table><thead><tr><th>Interface</th><th>IP address</th><th>Subnet</th><th>MAC</th></tr></thead><tbody id="networkRows"></tbody></table></div>
+  </section>
+  <section class="panel tab-page" data-page="time" id="timePage">
+    <div class="section-head"><h2>Gateway system time</h2><span class="pill ok">Host clock</span></div>
+    <div class="grid" id="clockStats"></div>
+    <p class="sub">Clock is provided by the host running Local Gateway. Ticket expiry and rotating codes depend on this system clock.</p>
+  </section>
+
 </main>
 <script>
 const $ = id => document.getElementById(id);
@@ -133,6 +162,16 @@ async function refreshStats() {
     $("stats").innerHTML = stat("Vé trong DB", s.tickets_total) + stat("Đã vào cổng", s.tickets_used) + stat("Lượt quét", s.scans_total) + stat("Chờ đồng bộ", s.pending_sync) + stat("Khóa show", s.keys) + stat("Vé thu hồi", s.revoked) + stat("Mã thuê API", s.api_codes_total);
     $("apiInfo").textContent = s.api_link_enabled ? `Đang nhận mã thuê API của ${s.api_tenant_id || "…"} · ${s.api_codes_total} mã · chờ đẩy ${s.api_codes_pending} lượt · tải lúc ${time(s.last_api_pull_at)}` : "Chưa liên kết - cổng LAN chỉ nhận vé show.";
     $("syncInfo").textContent = `Show: ${s.show_name ? `${s.show_name}${s.show_location ? " - " + s.show_location : ""}` : s.show_id || "chưa đồng bộ"} · Cổng server: ${s.server_gate_id || "—"} · Kéo vé: ${time(s.last_tickets_pull_at)} · Đẩy log: ${time(s.last_push_at)}` + (s.last_sync_error ? ` · Lỗi: ${s.last_sync_error}` : "");
+    const showCard = $("showCard");
+    const banner = $("showBanner");
+    const bannerUrl = typeof s.show_banner_url === "string" ? s.show_banner_url.trim() : "";
+    const safeBanner = /^data:image\/(?:png|jpeg|webp);base64,[a-z\d+/=]+$/i.test(bannerUrl) || /^https?:\/\//i.test(bannerUrl);
+    $("showTitle").textContent = s.show_name || "Show chưa đồng bộ";
+    $("showLocation").textContent = s.show_location || "";
+    showCard.hidden = activeTab !== "overview" || (!s.show_name && !safeBanner);
+    banner.hidden = !safeBanner;
+    if (safeBanner) banner.src = bannerUrl;
+    else banner.removeAttribute("src");
     const sel = $("gateSel");
     if (!sel.options.length) sel.innerHTML = s.gates_configured.map(g => `<option value="${esc(g.id)}">${esc(g.name)} (${esc(g.id)})</option>`).join("");
     $("demoBox").style.display = s.mode === "demo" ? "block" : "none";
@@ -157,16 +196,81 @@ async function setScanSession(action) {
 
 async function refreshLive() {
   try {
-    const [gates, scans, temperatures] = await Promise.all([api("/api/gates"), api("/api/scans?limit=60"), api("/api/telemetry/temperature")]);
-    $("temperatureRows").innerHTML = temperatures.map(t => {
-      const age = t.received_at ? Date.now() - Date.parse(t.received_at) : Infinity;
-      const online = age < 30000;
-      const value = t.temperature_c == null ? "Chưa nhận dữ liệu" : `${Number(t.temperature_c).toFixed(1)} °C`;
-      return `<article class="panel stat"><span>${esc(t.gate_id)} · ${online ? "Đang gửi" : t.received_at ? "Mất kết nối" : "Chưa kết nối"}</span><b>${esc(value)}</b><div class="sub">${t.received_at ? `Nhận lúc ${time(t.received_at)}${t.ip ? ` · IP ${esc(t.ip)}` : ""}` : "ESP32 gửi POST /api/telemetry/temperature"}</div></article>`;
-    }).join("") || `<div class="sub">Chưa cấu hình cổng ESP32.</div>`;
-    $("gateRows").innerHTML = gates.map(g => `<tr><td>${esc(g.gate_id)}</td><td class="mono">${esc(g.ip || "—")}</td><td>${time(g.last_seen)}</td><td>${g.ok_count}</td><td>${g.fail_count}</td></tr>`).join("") || `<tr><td colspan="5" class="sub">Chưa có cổng nào kết nối</td></tr>`;
-    $("scanRows").innerHTML = scans.map(s => `<tr><td>${time(s.scanned_at)}</td><td>${esc(s.gate_id)}</td><td><span class="pill ${s.result === "ACCEPTED" ? "ok" : "bad"}">${s.result === "ACCEPTED" ? "Mời vào" : "Từ chối"}</span></td><td>${esc(s.reason)}</td><td class="mono">${esc((s.tid || "").slice(0, 12))}</td><td>${s.synced ? esc(s.server_result || "đã gửi") : '<span class="pill warn">chờ</span>'}</td></tr>`).join("");
+    const devices = await api("/api/devices");
+    const online = devices.filter(d => d.last_seen && Date.now() - Date.parse(d.last_seen) < 30000).length;
+    $("deviceSummary").textContent = `${online} / ${devices.length} connected - 30 sec heartbeat`;
+    $("gateRows").innerHTML = devices.map(d => {
+      const connected = d.last_seen && Date.now() - Date.parse(d.last_seen) < 30000;
+      return `<tr><td>${esc(d.name || d.gate_id)} <span class="sub">(${esc(d.gate_id)})</span></td><td class="mono">${esc(d.ip || "?")}</td><td><span class="pill ${connected ? "ok" : "bad"}">${connected ? "Connected" : "Offline"}</span> - last seen ${time(d.last_seen)}</td><td>${d.ok_count ?? 0}</td><td>${d.fail_count ?? 0}</td></tr>`;
+    }).join("") || `<tr><td colspan="5" class="sub">No ESP32 devices configured.</td></tr>`;
   } catch {}
+}
+
+let scanCursor = null;
+let scanPageCursors = [null];
+let scanPage = 1;
+const scanPageSize = 50;
+let systemLogCursor = null;
+let scanLogCount = 0;
+let systemLogCount = 0;
+async function loadScanLogs(reset = false) {
+  const prevButton = $("prevScanPage"); const nextButton = $("nextScanPage");
+  prevButton.disabled = true; nextButton.disabled = true;
+  try {
+    if (reset) { scanCursor = null; scanPageCursors = [null]; scanPage = 1; scanLogCount = 0; }
+    const query = new URLSearchParams({ limit: String(scanPageSize + 1) });
+    const cursor = scanPageCursors[scanPage - 1]; if (cursor) query.set("before_id", cursor);
+    const rows = await api(`/api/scans?${query}`);
+    const pageRows = rows.slice(0, scanPageSize);
+    const html = pageRows.map(s => `<tr><td>${s.scanned_at ? new Date(s.scanned_at).toLocaleString("vi-VN", { hour12: false }) : "—"}</td><td>${esc(s.gate_id)}</td><td><span class="pill ${s.result === "ACCEPTED" ? "ok" : "bad"}">${s.result === "ACCEPTED" ? "Accepted" : "Rejected"}</span></td><td>${esc(s.reason)}</td><td class="mono">${esc((s.tid || "").slice(0, 12))}</td><td>${s.synced ? esc(s.server_result || "synced") : '<span class="pill warn">pending</span>'}</td></tr>`).join("");
+    $("scanRows").innerHTML = html;
+    scanLogCount = pageRows.length;
+    if (pageRows.length) scanCursor = pageRows[pageRows.length - 1].id;
+    $("logPageInfo").textContent = `${pageRows.length} scans on this page`;
+    $("scanPageNumber").textContent = `Page ${scanPage}`;
+    prevButton.disabled = scanPage <= 1;
+    nextButton.disabled = rows.length <= scanPageSize;
+  } catch (e) { $("logPageInfo").textContent = `Cannot load logs: ${e.message}`; }
+}
+async function changeScanPage(direction) {
+  if (direction < 0 && scanPage > 1) scanPage -= 1;
+  if (direction > 0 && scanCursor && scanLogCount === scanPageSize) {
+    scanPageCursors[scanPage] = scanCursor;
+    scanPage += 1;
+  }
+  await loadScanLogs();
+}
+async function loadSystemLogs(reset = false) {
+  const button = $("loadOlderSystemLogs"); button.disabled = true;
+  try {
+    if (reset) { systemLogCursor = null; systemLogCount = 0; $("systemLogRows").innerHTML = ""; }
+    const query = new URLSearchParams({ limit: "100" }); if (systemLogCursor) query.set("before_id", systemLogCursor);
+    const rows = await api(`/api/system-logs?${query}`);
+    const html = rows.slice().reverse().map(row => `<tr><td>${new Date(row.created_at).toLocaleString("vi-VN", { hour12: false })}</td><td><span class="pill ${row.level === "error" ? "bad" : row.level === "warn" ? "warn" : "ok"}">${esc(row.level.toUpperCase())}</span></td><td class="mono">${esc(row.message)}</td></tr>`).join("");
+    $("systemLogRows").insertAdjacentHTML("afterbegin", html);
+    systemLogCount += rows.length;
+    if (rows.length) systemLogCursor = rows[rows.length - 1].id;
+    $("systemLogPageInfo").textContent = `${systemLogCount} events loaded`;
+    button.hidden = rows.length < 100;
+  } catch (e) { $("systemLogPageInfo").textContent = `Cannot load logs: ${e.message}`; }
+  button.disabled = false;
+}
+async function refreshSystem() {
+  try {
+    const s = await api("/api/system");
+    const uptime = Math.floor(s.uptime_seconds);
+    const humanUptime = `${Math.floor(uptime / 86400)} days ${Math.floor(uptime % 86400 / 3600)} hours`;
+    $("networkStats").innerHTML = stat("Gateway host", s.hostname) + stat("Local port", `:${s.gateway_port}`) + stat("Server SmartQR", s.server_online ? "Connected" : "Offline") + stat("Uptime", humanUptime) + stat("API URL", s.api_url || "Not configured");
+    $("networkRows").innerHTML = s.interfaces.map(n => `<tr><td>${esc(n.name)} / ${esc(n.family)}</td><td class="mono">${esc(n.address)}</td><td class="mono">${esc(n.cidr || n.netmask || "?")}</td><td class="mono">${esc(n.mac || "?")}</td></tr>`).join("") || `<tr><td colspan="4" class="sub">No active network interfaces found.</td></tr>`;
+    $("systemRefresh").textContent = `Updated ${new Date(s.server_time).toLocaleTimeString("vi-VN", { hour12: false })} - ${s.platform}`;
+    s._clientTime = Date.now(); window.gatewaySystem = s;
+    renderClock();
+  } catch (e) { $("systemRefresh").textContent = `Cannot read host status: ${e.message}`; }
+}
+function renderClock() {
+  const s = window.gatewaySystem; if (!s) return;
+  const now = new Date(Date.parse(s.server_time) + (Date.now() - (s._clientTime || Date.now())));
+  $("clockStats").innerHTML = stat("Date", now.toLocaleDateString("vi-VN", { weekday: "long", year: "numeric", month: "long", day: "numeric" })) + stat("Gateway time", now.toLocaleTimeString("vi-VN", { hour12: false })) + stat("Timezone", s.timezone) + stat("Host", s.hostname);
 }
 
 async function searchTickets() {
@@ -194,7 +298,7 @@ $("saveKey").onclick = () => { adminKey = $("adminKey").value.trim(); try { loca
 $("startScanBtn").onclick = () => setScanSession("start");
 $("stopScanBtn").onclick = () => setScanSession("stop");
 $("syncNow").onclick = async () => { $("syncNow").disabled = true; try { await api("/api/sync", { method: "POST" }); } catch (e) { alert(e.message); } $("syncNow").disabled = false; refreshStats(); searchTickets(); };
-$("scanBtn").onclick = async () => { try { showResult(await api("/api/scan", { method: "POST", body: JSON.stringify({ gate_id: $("gateSel").value, qr: $("qr").value }) })); } catch (e) { showResult({ valid: false, message: e.message, code: "error" }); } refreshLive(); refreshStats(); searchTickets(); };
+$("scanBtn").onclick = async () => { try { showResult(await api("/api/scan", { method: "POST", body: JSON.stringify({ gate_id: $("gateSel").value, qr: $("qr").value }) })); } catch (e) { showResult({ valid: false, message: e.message, code: "error" }); } refreshLive(); refreshStats(); searchTickets(); loadScanLogs(true); loadSystemLogs(true); };
 $("lookupBtn").onclick = async () => { try { showResult(await api("/api/lookup", { method: "POST", body: JSON.stringify({ qr: $("qr").value }) })); } catch (e) { showResult({ valid: false, message: e.message, code: "error" }); } };
 async function linkApi(apiKey) {
   $("apiInfo").textContent = "Đang liên kết…";
@@ -210,10 +314,40 @@ $("q").onkeydown = e => { if (e.key === "Enter") searchTickets(); };
 let ticketSearchTimer;
 $("q").oninput = () => { clearTimeout(ticketSearchTimer); ticketSearchTimer = setTimeout(searchTickets, 250); };
 
-refreshStats(); refreshLive(); searchTickets();
+
+let activeTab = "overview";
+function selectTab(name) {
+  activeTab = name;
+  document.querySelectorAll(".tab-page").forEach(page => { page.hidden = page.dataset.page !== name; });
+  document.querySelectorAll(".tab-button").forEach(button => {
+    const active = button.dataset.tab === name;
+    button.classList.toggle("active", active); button.setAttribute("aria-selected", String(active));
+  });
+  if (name === "network" || name === "time") refreshSystem();
+}
+function selectLogTab(name) {
+  document.querySelectorAll(".log-subpage").forEach(page => { page.hidden = page.dataset.logPage !== name; });
+  document.querySelectorAll(".log-tab-button").forEach(button => {
+    const active = button.dataset.logTab === name;
+    button.setAttribute("aria-selected", String(active));
+    button.classList.toggle("active", active);
+  });
+}
+document.querySelectorAll(".tab-button").forEach(button => button.addEventListener("click", () => selectTab(button.dataset.tab)));
+document.querySelectorAll(".log-tab-button").forEach(button => button.addEventListener("click", () => selectLogTab(button.dataset.logTab)));
+$("prevScanPage").onclick = () => changeScanPage(-1);
+$("nextScanPage").onclick = () => changeScanPage(1);
+$("loadOlderSystemLogs").onclick = () => loadSystemLogs();
+$("refreshScanLogs").onclick = () => loadScanLogs(true);
+$("refreshSystemLogs").onclick = () => loadSystemLogs(true);
+
+refreshStats(); refreshLive(); searchTickets(); loadScanLogs(true); loadSystemLogs(true); refreshSystem(); selectTab("overview");
 setInterval(refreshLive, 1000);
 setInterval(searchTickets, 1500);
-setInterval(refreshStats, 3000);
+setInterval(refreshStats, 500);
+setInterval(renderClock, 1000);
+setInterval(refreshSystem, 15000);
+setInterval(() => { if (scanCursor == null) loadScanLogs(true); if (systemLogCursor == null) loadSystemLogs(true); }, 10000);
 </script>
 </body>
 </html>

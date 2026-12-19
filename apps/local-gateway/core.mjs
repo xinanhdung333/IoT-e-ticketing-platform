@@ -56,6 +56,8 @@ export class GatewayStore {
       CREATE INDEX IF NOT EXISTS scans_pending ON scans (synced, id);
       CREATE INDEX IF NOT EXISTS scans_gate ON scans (gate_id, id);
       CREATE TABLE IF NOT EXISTS gates (gate_id TEXT PRIMARY KEY, ip TEXT, last_seen TEXT, ok_count INTEGER NOT NULL DEFAULT 0, fail_count INTEGER NOT NULL DEFAULT 0);
+      CREATE TABLE IF NOT EXISTS system_logs (id INTEGER PRIMARY KEY AUTOINCREMENT, created_at TEXT NOT NULL, level TEXT NOT NULL, message TEXT NOT NULL);
+      CREATE INDEX IF NOT EXISTS system_logs_created ON system_logs (id DESC);
       CREATE TABLE IF NOT EXISTS ext_keys (tenant_id TEXT PRIMARY KEY, kid TEXT NOT NULL, public_key TEXT NOT NULL, is_test INTEGER NOT NULL DEFAULT 0);
       CREATE TABLE IF NOT EXISTS ext_codes (
         tid TEXT PRIMARY KEY, qr_id TEXT, max_uses INTEGER NOT NULL, use_count INTEGER NOT NULL DEFAULT 0,
@@ -88,6 +90,7 @@ export class GatewayStore {
       this.set("show_id", data.show_id);
       this.set("show_name", data.show?.name ?? null);
       this.set("show_location", data.show?.location ?? null);
+      this.set("show_banner_url", data.show?.banner_url ?? null);
       this.set("show_start_at", data.show?.start_at ?? null);
       this.set("max_offline_minutes", data.max_offline_minutes);
       this.set("last_bootstrap_at", new Date().toISOString());
@@ -157,7 +160,7 @@ export class GatewayStore {
     this.transaction(() => {
       this.resetShowData();
       this.db.exec("DELETE FROM scans; DELETE FROM gates;");
-      for (const key of ["mode", "show_id", "show_name", "show_location", "show_start_at", "last_bootstrap_at", "last_tickets_pull_at", "last_push_at", "last_sync_error"]) this.set(key, null);
+      for (const key of ["mode", "show_id", "show_name", "show_location", "show_banner_url", "show_start_at", "last_bootstrap_at", "last_tickets_pull_at", "last_push_at", "last_sync_error"]) this.set(key, null);
     });
   }
 
@@ -317,14 +320,31 @@ export class GatewayStore {
     return this.db.prepare(`SELECT tid, tier, status, is_used, used_at, used_gate, buyer_name, order_id FROM tickets ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY COALESCE(used_at, '') DESC, tid LIMIT ?`).all(...args);
   }
 
-  recentScans({ gate = "", limit = 50 } = {}) {
+  recentScans({ gate = "", limit = 50, beforeId = null } = {}) {
     const n = Math.min(Math.max(Number(limit) || 50, 1), 500);
-    return gate
-      ? this.db.prepare("SELECT id, gate_id, tid, result, reason, scanned_at, synced, server_result FROM scans WHERE gate_id = ? ORDER BY id DESC LIMIT ?").all(gate, n)
-      : this.db.prepare("SELECT id, gate_id, tid, result, reason, scanned_at, synced, server_result FROM scans ORDER BY id DESC LIMIT ?").all(n);
+    const cursor = Number(beforeId);
+    const hasCursor = Number.isSafeInteger(cursor) && cursor > 0;
+    const clauses = [];
+    const args = [];
+    if (gate) { clauses.push("gate_id = ?"); args.push(gate); }
+    if (hasCursor) { clauses.push("id < ?"); args.push(cursor); }
+    args.push(n);
+    return this.db.prepare(`SELECT id, gate_id, tid, result, reason, scanned_at, synced, server_result FROM scans ${clauses.length ? `WHERE ${clauses.join(" AND ")}` : ""} ORDER BY id DESC LIMIT ?`).all(...args);
   }
 
   gates() { return this.db.prepare("SELECT * FROM gates ORDER BY gate_id").all(); }
+
+  appendSystemLog(level, message) {
+    this.db.prepare("INSERT INTO system_logs (created_at, level, message) VALUES (?, ?, ?)").run(new Date().toISOString(), String(level).slice(0, 12), String(message).slice(0, 4000));
+  }
+
+  systemLogs({ limit = 100, beforeId = null } = {}) {
+    const n = Math.min(Math.max(Number(limit) || 100, 1), 500);
+    const cursor = Number(beforeId);
+    return Number.isSafeInteger(cursor) && cursor > 0
+      ? this.db.prepare("SELECT id, created_at, level, message FROM system_logs WHERE id < ? ORDER BY id DESC LIMIT ?").all(cursor, n)
+      : this.db.prepare("SELECT id, created_at, level, message FROM system_logs ORDER BY id DESC LIMIT ?").all(n);
+  }
 
   pendingScans(limit = 500, kind = "show") {
     return this.db.prepare("SELECT event_id, tid, qr_token, result, reason, scanned_at, gate_id, step FROM scans WHERE synced = 0 AND kind = ? ORDER BY id LIMIT ?").all(kind, limit);
@@ -346,6 +366,7 @@ export class GatewayStore {
       show_id: this.get("show_id"),
       show_name: this.get("show_name"),
       show_location: this.get("show_location"),
+      show_banner_url: this.get("show_banner_url"),
       show_start_at: this.get("show_start_at"),
       server_gate_id: this.get("server_gate_id"),
       mode: this.get("mode") ?? "online-sync",

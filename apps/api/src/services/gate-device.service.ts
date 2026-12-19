@@ -112,8 +112,8 @@ export class GateDeviceService {
     if (Number.isNaN(cursor.getTime())) throw new ForbiddenException("since must be a valid timestamp");
     const revoked = await this.prisma.revokedResource.findMany({ where: { showId: device.showId, resourceType: "ticket", revokedAt: { gt: cursor } }, select: { jti: true, revokedAt: true } });
     await this.prisma.gateDevice.update({ where: { id: device.id }, data: { lastSyncAt: now } });
-    const show = await this.prisma.show.findUnique({ where: { id: device.showId }, select: { name: true, location: true, startAt: true, endAt: true } });
-    return { gate_id: gateId, show_id: device.showId, show: show ? { name: show.name, location: show.location, start_at: show.startAt.toISOString(), end_at: show.endAt?.toISOString() ?? null } : null, server_time: now.toISOString(), max_offline_minutes: device.maxOfflineMinutes, keyring: keys, revoked: revoked.map(item => ({ tid: item.jti, revoked_at: item.revokedAt.toISOString() })) };
+    const show = await this.prisma.show.findUnique({ where: { id: device.showId }, select: { name: true, location: true, bannerUrl: true, startAt: true, endAt: true } });
+    return { gate_id: gateId, show_id: device.showId, show: show ? { name: show.name, location: show.location, banner_url: show.bannerUrl, start_at: show.startAt.toISOString(), end_at: show.endAt?.toISOString() ?? null } : null, server_time: now.toISOString(), max_offline_minutes: device.maxOfflineMinutes, keyring: keys, revoked: revoked.map(item => ({ tid: item.jti, revoked_at: item.revokedAt.toISOString() })) };
   }
 
   // Ticket list for a LAN gateway: delta by updatedAt so the gateway keeps an offline copy of every sold ticket.

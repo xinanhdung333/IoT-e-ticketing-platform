@@ -17,7 +17,7 @@ fi
 
 echo "Installing native SmartQR dependencies..."
 sudo apt-get update
-sudo apt-get install -y ca-certificates curl git build-essential python3 make g++ postgresql postgresql-contrib redis-server
+sudo apt-get install -y ca-certificates curl git build-essential python3 make g++ postgresql postgresql-contrib redis-server nginx
 if ! command -v node >/dev/null || [[ "$(node -p 'Number(process.versions.node.split(".")[0])')" -lt "$NODE_MAJOR" ]]; then
   curl -fsSL "https://deb.nodesource.com/setup_${NODE_MAJOR}.x" | sudo -E bash -
   sudo apt-get install -y nodejs
@@ -48,15 +48,16 @@ API_SECRET_ENCRYPTION_KEY=$(openssl rand -hex 32)
 PAYMENT_LINK_SECRET=$(openssl rand -hex 32)
 PAYOS_WEBHOOK_SECRET=$(openssl rand -hex 32)
 INTERNAL_SERVICE_TOKEN=$(openssl rand -hex 32)
-PAYMENT_DEMO_MODE=true
+PAYMENT_DEMO_MODE=false
 PAYOS_RECEIVER_BANK_NAME=MB
 PAYOS_RECEIVER_ACCOUNT_NUMBER=
 WEB_ORIGIN=http://${PI_IP}:3000
 SCANNER_ORIGIN=http://${PI_IP}:3100
-NEXT_PUBLIC_API_URL=http://${PI_IP}:4000
-NEXT_PUBLIC_SOCKET_URL=http://${PI_IP}:4000
-NEXT_PUBLIC_SCANNER_URL=http://${PI_IP}:3100
-API_PUBLIC_URL=http://${PI_IP}:4000
+NEXT_PUBLIC_API_URL=
+NEXT_PUBLIC_SOCKET_URL=
+NEXT_PUBLIC_SCANNER_URL=/scanner
+NEXT_BASE_PATH=/scanner
+API_PUBLIC_URL=/backend
 TICKET_SERVICE_URL=http://127.0.0.1:3003
 RENTAL_SERVICE_URL=http://127.0.0.1:3004
 QR_SERVICE_URL=http://127.0.0.1:3005
@@ -67,6 +68,11 @@ EOF
 fi
 
 echo "Using Pi LAN address ${PI_IP} for web, scanner, and API URLs."
+
+# This installer configures a production service; demo payments are rejected by production validation.
+if grep -q '^PAYMENT_DEMO_MODE=true$' "$ENV_FILE"; then
+  sed -i 's/^PAYMENT_DEMO_MODE=true$/PAYMENT_DEMO_MODE=false/' "$ENV_FILE"
+fi
 
 set -a
 source "$ENV_FILE"
@@ -80,23 +86,31 @@ if [[ "$SCANNER_ORIGIN" == http://localhost:* || "$SCANNER_ORIGIN" == http://127
   SCANNER_ORIGIN="http://${PI_IP}:3100"
   ENV_UPDATED=1
 fi
-if [[ "$NEXT_PUBLIC_API_URL" == http://localhost:* || "$NEXT_PUBLIC_API_URL" == http://127.0.0.1:* ]]; then
-  NEXT_PUBLIC_API_URL="http://${PI_IP}:4000"
+if [[ -n "$NEXT_PUBLIC_SOCKET_URL" ]]; then
+  NEXT_PUBLIC_SOCKET_URL=
   ENV_UPDATED=1
 fi
-if [[ "$NEXT_PUBLIC_SOCKET_URL" == http://localhost:* || "$NEXT_PUBLIC_SOCKET_URL" == http://127.0.0.1:* ]]; then
-  NEXT_PUBLIC_SOCKET_URL="$NEXT_PUBLIC_API_URL"
+if [[ -n "$NEXT_PUBLIC_API_URL" ]]; then
+  NEXT_PUBLIC_API_URL=
+  ENV_UPDATED=1
+fi
+if [[ "$NEXT_PUBLIC_SCANNER_URL" != /scanner ]]; then
+  NEXT_PUBLIC_SCANNER_URL=/scanner
+  ENV_UPDATED=1
+fi
+if [[ "${NEXT_BASE_PATH:-}" != /scanner ]]; then
+  NEXT_BASE_PATH=/scanner
   ENV_UPDATED=1
 fi
 if [[ "$NEXT_PUBLIC_SCANNER_URL" == http://localhost:* || "$NEXT_PUBLIC_SCANNER_URL" == http://127.0.0.1:* ]]; then
   NEXT_PUBLIC_SCANNER_URL="http://${PI_IP}:3100"
   ENV_UPDATED=1
 fi
-if [[ "$API_PUBLIC_URL" == http://localhost:* || "$API_PUBLIC_URL" == http://127.0.0.1:* ]]; then
-  API_PUBLIC_URL="http://${PI_IP}:4000"
+if [[ "$API_PUBLIC_URL" != /backend ]]; then
+  API_PUBLIC_URL="/backend"
   ENV_UPDATED=1
 fi
-export WEB_ORIGIN SCANNER_ORIGIN NEXT_PUBLIC_API_URL NEXT_PUBLIC_SOCKET_URL NEXT_PUBLIC_SCANNER_URL API_PUBLIC_URL
+export WEB_ORIGIN SCANNER_ORIGIN NEXT_PUBLIC_API_URL NEXT_PUBLIC_SOCKET_URL NEXT_PUBLIC_SCANNER_URL NEXT_BASE_PATH API_PUBLIC_URL
 if [[ "$ENV_UPDATED" == 1 ]]; then
   sed -i \
     -e "s|^WEB_ORIGIN=.*|WEB_ORIGIN=${WEB_ORIGIN}|" \
@@ -104,7 +118,11 @@ if [[ "$ENV_UPDATED" == 1 ]]; then
     -e "s|^NEXT_PUBLIC_API_URL=.*|NEXT_PUBLIC_API_URL=${NEXT_PUBLIC_API_URL}|" \
     -e "s|^NEXT_PUBLIC_SOCKET_URL=.*|NEXT_PUBLIC_SOCKET_URL=${NEXT_PUBLIC_SOCKET_URL}|" \
     -e "s|^NEXT_PUBLIC_SCANNER_URL=.*|NEXT_PUBLIC_SCANNER_URL=${NEXT_PUBLIC_SCANNER_URL}|" \
+    -e "s|^NEXT_BASE_PATH=.*|NEXT_BASE_PATH=${NEXT_BASE_PATH}|" \
     -e "s|^API_PUBLIC_URL=.*|API_PUBLIC_URL=${API_PUBLIC_URL}|" "$ENV_FILE"
+fi
+if ! grep -q '^NEXT_BASE_PATH=' "$ENV_FILE"; then
+  echo 'NEXT_BASE_PATH=/scanner' >> "$ENV_FILE"
 fi
 
 npm run db:migrate:deploy
@@ -115,8 +133,14 @@ npm run build -w @smartqr/qr-service
 npm run build -w @smartqr/web
 npm run build -w @smartqr/scanner
 
-sudo install -m 0755 "$ROOT_DIR/scripts/raspberry-pi/start.sh" "$ROOT_DIR/scripts/raspberry-pi/smartqr.service" /etc/systemd/system/smartqr.service
+sudo install -m 0644 "$ROOT_DIR/scripts/raspberry-pi/smartqr.service" /etc/systemd/system/smartqr.service
 sudo sed -i "s|__APP_DIR__|$ROOT_DIR|g; s|__APP_USER__|$APP_USER|g" /etc/systemd/system/smartqr.service
+sudo install -m 0644 "$ROOT_DIR/scripts/raspberry-pi/smartqr-nginx.conf" /etc/nginx/sites-available/smartqr
+sudo ln -sfn /etc/nginx/sites-available/smartqr /etc/nginx/sites-enabled/smartqr
+sudo rm -f /etc/nginx/sites-enabled/default
+sudo nginx -t
+sudo systemctl enable --now nginx
+sudo systemctl restart nginx
 sudo systemctl daemon-reload
 sudo systemctl enable smartqr.service
 sudo systemctl restart smartqr.service

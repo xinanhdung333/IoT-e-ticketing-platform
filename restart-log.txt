@@ -1,4 +1,4 @@
-==== Wed 12/16/2026 11:20:23.25 ==== 
+==== Fri 12/18/2026 21:41:12.15 ==== 
 [1/4] stop 
 [2/4] migrate deploy 
 npm notice run smart-qr-platform@1.0.0 db:migrate:deploy
@@ -21,14 +21,14 @@ npm notice run prisma generate
 Environment variables loaded from .env
 Prisma schema loaded from prisma\schema.prisma
 
-✔ Generated Prisma Client (v5.22.0) to .\..\..\node_modules\@prisma\client in 587ms
+✔ Generated Prisma Client (v5.22.0) to .\..\..\node_modules\@prisma\client in 1.24s
 
 Start by importing your Prisma Client (See: https://pris.ly/d/importing-client)
 
-Tip: Want to react to database changes in your app as they happen? Discover how with Pulse: https://pris.ly/tip-1-pulse
+Tip: Need your database queries to be 1000x faster? Accelerate offers you that and more: https://pris.ly/tip-2-accelerate
 
 ┌─────────────────────────────────────────────────────────┐
-│  Update available 5.22.0 -> 8.0.0-rc.43                 │
+│  Update available 5.22.0 -> 8.0.0-rc.45                 │
 │                                                         │
 │  This is a major update - please follow the guide at    │
 │  https://pris.ly/d/major-version-upgrade                │

@@ -65,7 +65,6 @@ npm run gateway          # ở thư mục gốc, hoặc bấm đúp apps\local-g
 - Trên laptop chạy gateway: mở <http://localhost:2411>.
 - Trên máy khác cùng Wi-Fi/LAN: mở `http://<IP-LAN-laptop>:2411` (ví dụ `http://192.168.1.100:2411`). IP cụ thể được in trong cửa sổ gateway ở dòng **Dashboard trong LAN**. Nhập `admin_key` trong `gateway-config.json` để xem dữ liệu và thao tác đồng bộ.
 - Nếu không vào được, kiểm tra hai máy cùng mạng Wi-Fi/LAN, Windows Firewall đã cho phép TCP 2411 trên mạng Private, và laptop không chuyển mạng/chưa đổi IP. Đặt DHCP reservation cho laptop giúp giữ nguyên địa chỉ.
-- Khung **Cảm biến nhiệt độ ESP32** hiển thị lần gửi gần nhất. Firmware mẫu gửi DHT22 mỗi 5 giây tới `POST http://<IP-LAN-laptop>:2411/api/telemetry/temperature` (chỉ để thử telemetry LAN, không cần key); cần cài thư viện Arduino `DHT sensor library` và `Adafruit Unified Sensor`, nối DATA vào GPIO 4 (có thể đổi `PIN_TEMP_SENSOR`). Trạng thái **Đang gửi** nghĩa là gateway nhận telemetry trong vòng 30 giây.
 - Đồng bộ thủ công 1 lần: `node gateway.mjs sync`.
 
 ### Demo khi chưa có show và phần cứng thật

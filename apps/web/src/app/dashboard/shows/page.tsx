@@ -13,14 +13,11 @@ import {
   Power,
   Plus,
   Radio,
-  RotateCcw,
   Search,
   Ticket,
   type LucideIcon
 } from "lucide-react";
 import { api, money } from "@/lib/api";
-import { API_URL, SCANNER_URL } from "@/lib/api";
-import { getCsrfToken } from "@/lib/api";
 import { DashboardData, DashboardTicketOrder } from "@/lib/dashboard";
 
 const ORDER_PAGE_SIZE = 6;
@@ -43,25 +40,12 @@ export default function ShowsDashboardPage() {
   const [error, setError] = useState("");
   const [endingId, setEndingId] = useState("");
   const [openShowId, setOpenShowId] = useState("");
-  const [rotateShow, setRotateShow] = useState<{ id: string; name: string } | null>(null);
-  const [rotatePassword, setRotatePassword] = useState("");
-  const [graceMinutes, setGraceMinutes] = useState("60");
-  const [rotating, setRotating] = useState(false);
-  const [rawScannerKey, setRawScannerKey] = useState("");
-  const [oldKeyRevokeAt, setOldKeyRevokeAt] = useState<string | null>(null);
-  const [remainingSeconds, setRemainingSeconds] = useState<number | null>(null);
   const [showQuery, setShowQuery] = useState("");
   const [showStatus, setShowStatus] = useState("ALL");
   const [bannerEditorId, setBannerEditorId] = useState("");
   const [bannerData, setBannerData] = useState("");
   const [bannerSaving, setBannerSaving] = useState(false);
   const [bannerMessage, setBannerMessage] = useState("");
-  const [assignmentInputs, setAssignmentInputs] = useState<Record<string, { email: string; zone: string }>>({});
-  const [assignmentToken, setAssignmentToken] = useState<{ showId: string; value: string } | null>(null);
-  const [assignmentNote, setAssignmentNote] = useState("");
-  const [assignments, setAssignments] = useState<Record<string, Array<{ id: string; zone: string | null; expiresAt: string; revokedAt: string | null; user: { email: string; fullName: string | null } }>>>({});
-  const [gateInputs, setGateInputs] = useState<Record<string, string>>({});
-  const [pairingCode, setPairingCode] = useState<{ showId: string; gateId: string; code: string; expiresAt: string } | null>(null);
   const [gates, setGates] = useState<Record<string, Array<{ gateId: string; status: string; mode: string; firmwareVersion: string | null; lastHeartbeatAt: string | null; pairedAt: string | null; maxOfflineMinutes: number }>>>({});
 
   async function load() {
@@ -105,97 +89,14 @@ export default function ShowsDashboardPage() {
     }
   }
 
-  async function submitRotateShow() {
-      if (!rotateShow || !rotatePassword) return setError("Nhập mật khẩu hiện tại để xoay key quét.");
-      const grace = Number(graceMinutes);
-      if (!Number.isInteger(grace) || grace < 1 || grace > 1440) return setError("Thời gian ân hạn phải từ 1 đến 1440 phút.");
-      setRotating(true);
-      try {
-        const key = data.apiKeys.find(item => item.showId === rotateShow.id && item.status === "active");
-        if (!key) throw new Error("Show chưa có key quét đang hoạt động.");
-        const result = await api<{ api_key_once: string; old_revoke_at: string }>(`/api/v1/developer/keys/${key.id}/rotate`, {
-          method: "POST",
-          body: JSON.stringify({ password: rotatePassword, grace_minutes: grace })
-        });
-        setRawScannerKey(result.api_key_once);
-        setOldKeyRevokeAt(result.old_revoke_at);
-        setRotateShow(null);
-        setRotatePassword("");
-        await load();
-      } catch (reason) {
-        setError(reason instanceof Error ? reason.message : "Không xoay được key quét.");
-      } finally {
-        setRotating(false);
-      }
-    }
-
-  useEffect(() => {
-    if (!oldKeyRevokeAt) return;
-    const update = () => setRemainingSeconds(Math.max(0, Math.ceil((new Date(oldKeyRevokeAt).getTime() - Date.now()) / 1000)));
-    update();
-    const timer = window.setInterval(update, 1000);
-    return () => window.clearInterval(timer);
-  }, [oldKeyRevokeAt]);
-
-  async function copyScannerKey() {
-    await navigator.clipboard.writeText(rawScannerKey);
-  }
-
-  async function copyAssignmentToken() {
-    if (assignmentToken) await navigator.clipboard.writeText(assignmentToken.value);
-  }
-
-  async function createScanAssignment(showId: string) {
-    const input = assignmentInputs[showId] ?? { email: "", zone: "" };
-    setAssignmentNote(""); setAssignmentToken(null);
-    try {
-      const token = window.localStorage.getItem("smartqr_token");
-      const csrf = await getCsrfToken();
-      const response = await fetch(`${API_URL}/shows/${showId}/scanner/assignments`, { method: "POST", headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf, ...(token ? { Authorization: `Bearer ${token}` } : {}) }, credentials: "include", body: JSON.stringify({ email: input.email, zone: input.zone || undefined, ttl_hours: 48 }) });
-      const result = await response.json() as { scan_token_once?: string; message?: string };
-      if (!response.ok || !result.scan_token_once) throw new Error(result.message ?? "Không cấp được quyền quét.");
-      setAssignmentToken({ showId, value: result.scan_token_once });
-      setAssignmentNote("Mã quét chỉ hiển thị lần này. Gửi cho nhân viên; quyền tự hết hạn sau 48 giờ.");
-      await loadAssignments(showId);
-    } catch (reason) { setAssignmentNote(reason instanceof Error ? reason.message : "Không cấp được quyền quét."); }
-  }
-
-  async function loadAssignments(showId: string) {
-    const token = window.localStorage.getItem("smartqr_token");
-    const response = await fetch(`${API_URL}/shows/${showId}/scanner/assignments/list`, { method: "POST", headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) }, credentials: "include", body: "{}" });
-    if (response.ok) {
-      const items = await response.json() as typeof assignments[string];
-      setAssignments(current => ({ ...current, [showId]: items }));
-    }
-  }
-
-  async function revokeScanAssignment(showId: string, assignmentId: string) {
-    const token = window.localStorage.getItem("smartqr_token");
-    const csrf = await getCsrfToken();
-    const response = await fetch(`${API_URL}/shows/${showId}/scanner/assignments/${assignmentId}/revoke`, { method: "POST", headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf, ...(token ? { Authorization: `Bearer ${token}` } : {}) }, credentials: "include", body: "{}" });
-    if (!response.ok) throw new Error("Không thu hồi được quyền quét.");
-    await loadAssignments(showId);
-  }
-
   async function loadGates(showId: string) {
     const result = await api<Array<{ gateId: string; status: string; mode: string; firmwareVersion: string | null; lastHeartbeatAt: string | null; pairedAt: string | null; maxOfflineMinutes: number }>>(`/shows/${showId}/gates`, { cache: "no-store" });
     setGates(current => ({ ...current, [showId]: result }));
   }
 
-  async function issueGatePairing(showId: string) {
-    const gateId = (gateInputs[showId] ?? "").trim();
-    if (!gateId) { setAssignmentNote("Nhập tên cổng trước khi tạo mã ghép đôi."); return; }
-    try {
-      const result = await api<{ gate_id: string; pairing_code: string; expires_at: string }>(`/shows/${showId}/gates/pairing-codes`, { method: "POST", body: JSON.stringify({ gate_id: gateId, ttl_minutes: 5 }) });
-      setPairingCode({ showId, gateId: result.gate_id, code: result.pairing_code, expiresAt: result.expires_at });
-      await loadGates(showId);
-    } catch (reason) { setAssignmentNote(reason instanceof Error ? reason.message : "Không tạo được mã ghép đôi."); }
-  }
-
-  async function revokeGate(showId: string, gateId: string) {
-    await api(`/shows/${showId}/gates/${encodeURIComponent(gateId)}/revoke`, { method: "POST", body: "{}" });
-    await loadGates(showId);
-  }
+  useEffect(() => {
+    data.shows.forEach(show => { void loadGates(show.id).catch(() => undefined); });
+  }, [data.shows]);
 
   const ordersByShow = useMemo(() => {
     const map = new Map<string, DashboardTicketOrder[]>();
@@ -289,26 +190,17 @@ export default function ShowsDashboardPage() {
                   </div>
                   <div className="mt-4"><div className="flex justify-between text-xs text-zinc-500"><span>Tiến độ bán vé</span><b className="text-zinc-700">{show.totalTickets ? Math.round(show.soldTickets / show.totalTickets * 100) : 0}%</b></div><div className="mt-2 h-2 overflow-hidden rounded-full bg-zinc-100"><div className="h-full rounded-full bg-violet-500 transition-all" style={{ width: `${show.totalTickets ? Math.min(100, show.soldTickets / show.totalTickets * 100) : 0}%` }} /></div></div>
                   <div className="mt-4 rounded-lg border border-zinc-200 bg-zinc-50 p-3 text-sm">
-                    <p className="font-medium text-zinc-900">Thiết bị quét</p>
-                    <p className="mt-1 text-zinc-600">Trạng thái: {installationLabel(show.installationStatus)} · {show.scannerCount ?? 0} máy</p>
-                    {show.installationNote && <p className="mt-1 text-xs text-zinc-500">{show.installationNote}</p>}
-                    <div className="mt-3 grid gap-2 border-t border-zinc-200 pt-3 sm:grid-cols-[1fr_auto] sm:items-end">
-                      <label className="grid gap-1 text-xs font-medium">Tên cổng hardware<input className="field bg-white text-sm" value={gateInputs[show.id] ?? ""} onChange={event => setGateInputs(current => ({ ...current, [show.id]: event.target.value }))} placeholder="gate-a" /></label>
-                      <button className="btn btn-secondary justify-center text-sm" onClick={() => void issueGatePairing(show.id)}>Tạo mã ghép đôi</button>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <p className="font-medium text-zinc-900">Thiết bị quét</p>
+                        <p className="mt-1 text-zinc-600">Trạng thái lắp đặt: {installationLabel(show.installationStatus)} · {show.scannerCount ?? 0} máy</p>
+                      </div>
+                      <button type="button" className="btn btn-secondary text-xs" onClick={() => void loadGates(show.id)}>Làm mới trạng thái</button>
                     </div>
-                    <button className="mt-2 text-xs font-medium underline" onClick={() => void loadGates(show.id)}>Theo dõi cổng đã ghép</button>
-                    {pairingCode?.showId === show.id && <div className="mt-2 rounded-md border border-amber-300 bg-amber-50 p-3 text-xs"><b>Mã ghép đôi cho {pairingCode.gateId}: {pairingCode.code}</b><p className="mt-1">Dùng một lần, hết hạn {new Date(pairingCode.expiresAt).toLocaleTimeString("vi-VN")}.</p><p className="mt-1 break-all font-mono">node apps/gate/gate.mjs pair --api=http://localhost:4000 --gate-id={pairingCode.gateId} --code={pairingCode.code} --config=apps/gate/gate-config.json</p><p className="mt-1 text-amber-900">Khóa private được tạo và lưu trên máy cổng. Không gửi file cấu hình ra ngoài thiết bị.</p></div>}
-                    {gates[show.id]?.map(gate => <div key={gate.gateId} className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-md border border-zinc-200 bg-white px-3 py-2 text-xs"><span><b>{gate.gateId}</b> · {gate.status === "ACTIVE" ? "Đang hoạt động" : "Đã thu hồi"} · {gate.mode} · {gate.lastHeartbeatAt ? `heartbeat ${new Date(gate.lastHeartbeatAt).toLocaleString("vi-VN")}` : "chưa heartbeat"} · {gate.firmwareVersion ?? "firmware chưa báo"}</span>{gate.status === "ACTIVE" && <button className="font-medium text-red-700 underline" onClick={() => void revokeGate(show.id, gate.gateId).catch(reason => setAssignmentNote(reason instanceof Error ? reason.message : "Lỗi thu hồi cổng."))}>Thu hồi cổng</button>}</div>)}
-                    {data.apiKeys.some(key => key.showId === show.id) && <button className="btn btn-secondary mt-3 text-sm" onClick={() => { setRotateShow({ id: show.id, name: show.name }); setError(""); setGraceMinutes("60"); }}><RotateCcw size={15} /> Xoay key quét</button>}
-                    <button className="mt-3 text-xs font-medium underline" onClick={() => { if (assignments[show.id]) setAssignments(current => { const next = { ...current }; delete next[show.id]; return next; }); else void loadAssignments(show.id); }}>{assignments[show.id] ? "Ẩn danh sách nhân viên" : "Quản lý quyền nhân viên"}</button>
-                    {assignments[show.id]?.map(assignment => <div key={assignment.id} className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-md border border-zinc-200 bg-white px-3 py-2 text-xs"><span>{assignment.user.fullName || assignment.user.email} · {assignment.zone || "Mọi lối"} · {assignment.revokedAt ? "Đã thu hồi" : new Date(assignment.expiresAt) <= new Date() ? "Hết hạn" : `Hết hạn ${new Date(assignment.expiresAt).toLocaleString("vi-VN")}`}</span>{!assignment.revokedAt && new Date(assignment.expiresAt) > new Date() && <button className="font-medium text-red-700 underline" onClick={() => void revokeScanAssignment(show.id, assignment.id).catch(reason => setAssignmentNote(reason instanceof Error ? reason.message : "Lỗi thu hồi quyền."))}>Thu hồi</button>}</div>)}
-                    <div className="mt-4 grid gap-2 border-t border-zinc-200 pt-3 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
-                      <label className="grid gap-1 text-xs font-medium">Email nhân viên<input className="field bg-white text-sm" type="email" value={assignmentInputs[show.id]?.email ?? ""} onChange={event => setAssignmentInputs(current => ({ ...current, [show.id]: { email: event.target.value, zone: current[show.id]?.zone ?? "" } }))} placeholder="nhanvien@example.com" /></label>
-                      <label className="grid gap-1 text-xs font-medium">Khu vực / lối vào<input className="field bg-white text-sm" value={assignmentInputs[show.id]?.zone ?? ""} onChange={event => setAssignmentInputs(current => ({ ...current, [show.id]: { email: current[show.id]?.email ?? "", zone: event.target.value } }))} placeholder="Cổng A" /></label>
-                      <button className="btn btn-primary justify-center text-sm" onClick={() => void createScanAssignment(show.id)}>Cấp quyền quét</button>
+                    {show.installationNote && <p className="mt-2 text-xs text-zinc-500">{show.installationNote}</p>}
+                    <div className="mt-3 border-t border-zinc-200 pt-3" aria-live="polite">
+                      {gates[show.id] === undefined ? <p className="text-xs text-zinc-500">Đang tải trạng thái cổng…</p> : gates[show.id].length === 0 ? <p className="text-xs text-zinc-500">Chưa có cổng nào được ghép với show này.</p> : gates[show.id].map(gate => <div key={gate.gateId} className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200 py-2 text-xs last:border-0"><span><b>{gate.gateId}</b> · {gate.status === "ACTIVE" ? "Đang hoạt động" : "Đã thu hồi"} · {gate.mode}</span><span className="text-zinc-500">{gate.lastHeartbeatAt ? `Hoạt động lần cuối ${new Date(gate.lastHeartbeatAt).toLocaleString("vi-VN")}` : "Chưa gửi heartbeat"} · {gate.firmwareVersion ?? "Chưa có phiên bản firmware"}</span></div>)}
                     </div>
-                    {assignmentToken?.showId === show.id && <div className="mt-3 rounded-lg border border-amber-300 bg-amber-50 p-3"><p className="text-xs text-amber-900">{assignmentNote}</p><code className="mt-2 block break-all text-xs">{assignmentToken.value}</code><div className="mt-2 flex flex-wrap gap-3"><button className="text-xs font-medium underline" onClick={() => void copyAssignmentToken()}>Sao chép mã quét</button><a className="text-xs font-medium underline" href={`${SCANNER_URL}/?show=${encodeURIComponent(show.id)}`} target="_blank" rel="noreferrer">Mở trang quét cho nhân viên</a></div></div>}
-                    {!assignmentToken && assignmentNote && <p role="status" className="mt-2 text-xs text-zinc-600">{assignmentNote}</p>}
                   </div>
 
                   <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -336,9 +228,6 @@ export default function ShowsDashboardPage() {
         </p>
       </section>
 
-    {rawScannerKey && <section className="panel mt-6 border-emerald-200 bg-emerald-50 p-5"><div className="flex items-center justify-between gap-3"><div><h2 className="font-semibold text-emerald-900">Key quét mới - chỉ hiện một lần</h2><p className="mt-1 text-sm text-emerald-800">Lưu lại ngay, sẽ không hiện lại.</p>{oldKeyRevokeAt && <p className="mt-1 text-xs text-amber-800">Key cũ hết ân hạn sau {remainingSeconds === null ? "..." : `${Math.floor(remainingSeconds / 60)} phút ${remainingSeconds % 60} giây`}.</p>}</div><div className="flex gap-2"><button className="btn btn-secondary bg-white text-sm" onClick={() => void copyScannerKey()}><Copy size={15} /> Copy</button><button className="btn btn-secondary bg-white text-sm" onClick={() => setRawScannerKey("")}>Ẩn</button></div></div><pre className="mt-3 overflow-auto rounded-lg bg-white p-3 text-xs text-emerald-950">{rawScannerKey}</pre></section>}
-
-      {rotateShow && <div className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-950/40 p-4"><form className="panel w-full max-w-md p-6" onSubmit={event => { event.preventDefault(); void submitRotateShow(); }}><h2 className="text-lg font-semibold">Xoay key quét</h2><p className="mt-2 text-sm text-zinc-600">{rotateShow.name} · key cũ vẫn hoạt động trong thời gian ân hạn.</p><label className="mt-4 grid gap-2 text-sm font-medium">Mật khẩu hiện tại<input className="field" type="password" value={rotatePassword} onChange={event => setRotatePassword(event.target.value)} required autoFocus /></label><label className="mt-4 grid gap-2 text-sm font-medium">Thời gian ân hạn (phút)<input className="field" type="number" min={1} max={1440} value={graceMinutes} onChange={event => setGraceMinutes(event.target.value)} /></label><div className="mt-6 flex justify-end gap-2"><button type="button" className="btn btn-secondary" onClick={() => setRotateShow(null)} disabled={rotating}>Hủy</button><button className="btn btn-primary" disabled={rotating}>{rotating ? "Đang xoay..." : "Xoay key"}</button></div></form></div>}
     </main>
   );
 }

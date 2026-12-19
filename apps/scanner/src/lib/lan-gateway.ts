@@ -16,7 +16,7 @@ export type LanScanResult = {
 export type LanHealth = { status: string; server_online: boolean; mode: string; show_id: string | null; show_name?: string | null; ready: boolean; tickets_total: number; tickets_used: number; pending_sync: number };
 
 const STORAGE = "smartqr_lan_gateway_v1";
-export const DEFAULT_LAN: LanConfig = { enabled: false, url: "http://localhost:8080", gateId: "gate-1", gateKey: "", adminKey: "" };
+export const DEFAULT_LAN: LanConfig = { enabled: false, url: "http://localhost:2411", gateId: "gate-1", gateKey: "", adminKey: "" };
 
 export function loadLanConfig(): LanConfig {
   try { return { ...DEFAULT_LAN, ...(JSON.parse(window.localStorage.getItem(STORAGE) ?? "{}") as Partial<LanConfig>) }; }

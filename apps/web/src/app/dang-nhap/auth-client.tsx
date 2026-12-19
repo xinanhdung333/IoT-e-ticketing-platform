@@ -637,7 +637,7 @@ export function AuthClient({ mode }: { mode: "login" | "register" }) {
           {/* Google SSO Button */}
           <button
             type="button"
-            onClick={() => { window.location.href = "http://localhost:4000/auth/google"; }}
+            onClick={() => { window.location.href = `${process.env.NEXT_PUBLIC_API_URL || "/backend"}/auth/google`; }}
             className="flex h-11 w-full items-center justify-center gap-2.5 rounded-lg border border-zinc-200 bg-white text-sm font-medium text-zinc-800 shadow-2xs transition hover:bg-zinc-50 hover:border-zinc-300 active:scale-[0.99]"
           >
             <svg className="h-4 w-4" viewBox="0 0 24 24" aria-hidden="true">

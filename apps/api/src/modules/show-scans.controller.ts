@@ -1,4 +1,4 @@
-import { Body, Controller, Headers, HttpException, Param, Post, ServiceUnavailableException, UnauthorizedException, UseGuards } from "@nestjs/common";
+import { Body, Controller, ForbiddenException, Headers, HttpException, Param, Post, ServiceUnavailableException, UnauthorizedException, UseGuards } from "@nestjs/common";
 import { Throttle, ThrottlerGuard } from "@nestjs/throttler";
 import { AuthService } from "../security/auth.service";
 import { PrismaService } from "../services/prisma.service";
@@ -17,9 +17,9 @@ export class ShowScansController {
 
   @Post("assignments")
   async assign(@Param("showId") showId: string, @Body() body: { email?: string; zone?: string; ttl_hours?: number }, @Headers("authorization") authorization?: string) {
-    const session = await this.ownerSession(authorization, showId);
+    const ownerId = await this.adminOwnerId(authorization, showId);
     if (!body.email) throw new HttpException("Email nhân viên là bắt buộc", 400);
-    return this.scans.issueAssignment(session.sub, showId, body.email, body.zone, body.ttl_hours);
+    return this.scans.issueAssignment(ownerId, showId, body.email, body.zone, body.ttl_hours);
   }
 
   @Post("assignments/list")
@@ -30,8 +30,8 @@ export class ShowScansController {
 
   @Post("assignments/:assignmentId/revoke")
   async revoke(@Param("showId") showId: string, @Param("assignmentId") assignmentId: string, @Headers("authorization") authorization?: string) {
-    const session = await this.ownerSession(authorization, showId);
-    return this.scans.revokeAssignment(session.sub, showId, assignmentId);
+    const ownerId = await this.adminOwnerId(authorization, showId);
+    return this.scans.revokeAssignment(ownerId, showId, assignmentId);
   }
 
 
@@ -93,5 +93,14 @@ export class ShowScansController {
     const show = await this.prisma.show.findUnique({ where: { id: showId }, select: { ownerId: true } });
     if (!show || (session.role !== "ADMIN" && show.ownerId !== session.sub)) throw new HttpException("Bạn không có quyền quản lý máy quét cho sự kiện này", 403);
     return session;
+  }
+
+  private async adminOwnerId(authorization: string | undefined, showId: string) {
+    const session = await this.auth.sessionFromAuthorization(authorization);
+    if (!session) throw new UnauthorizedException("Login required");
+    if (session.role !== "ADMIN") throw new ForbiddenException("Chỉ quản trị viên mới được thay đổi quyền quét");
+    const show = await this.prisma.show.findUnique({ where: { id: showId }, select: { ownerId: true } });
+    if (!show) throw new HttpException("Show not found", 404);
+    return show.ownerId;
   }
 }

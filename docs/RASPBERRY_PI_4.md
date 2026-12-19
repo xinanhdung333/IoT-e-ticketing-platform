@@ -48,6 +48,31 @@ Thẻ 16 GB có thể chạy bản cài gọn để thử nghiệm, nhưng repo 
 - Khởi động lại: `sudo systemctl restart smartqr`
 - Dừng: `sudo systemctl stop smartqr`
 
+## Chia sẻ web và scanner qua Cloudflare Quick Tunnel
+
+Quick Tunnel tạo hostname ngẫu nhiên, dùng để demo/chia sẻ tạm thời. Cấu hình Nginx trên Pi gom web, API, Socket.IO và scanner cùng một origin; mở duy nhất Nginx qua tunnel. Nginx nghe loopback cổng 8080, API/PostgreSQL/Redis và các service nội bộ không được đưa trực tiếp ra Internet.
+
+Sau khi cài SmartQR và `cloudflared`, mở terminal SSH thứ nhất:
+
+```bash
+cloudflared tunnel --url http://127.0.0.1:8080 --allowed-mail your-email@example.com
+```
+
+Thay email bằng email được phép truy cập. Lệnh in link `https://....trycloudflare.com`; giữ terminal này chạy. Mở web bằng link đó và scanner ở `<link>/scanner/`. Ai được phép vào cần hoàn tất xác minh email theo Cloudflare.
+
+Để các link thanh toán/demo và callback OAuth dùng đúng hostname tạm hiện tại, copy hostname vừa in (không có dấu `/` cuối), sửa `.env.pi`:
+
+```bash
+WEB_ORIGIN=https://ten-ngau-nhien.trycloudflare.com
+API_PUBLIC_URL=https://ten-ngau-nhien.trycloudflare.com/backend
+```
+
+Sau đó chạy `sudo systemctl restart smartqr`. Nếu dừng tunnel hoặc tạo tunnel mới, hostname sẽ đổi: cập nhật lại hai giá trị trên và restart SmartQR. Callback URL OAuth/PayOS và danh sách redirect URI của nhà cung cấp cũng phải khớp hostname đang dùng; hostname ngẫu nhiên khiến cấu hình này không bền qua lần chạy.
+
+Cloudflare Quick Tunnel phù hợp demo. Dùng domain riêng và named tunnel cho link cố định, OAuth/thanh toán production. Không chạy Quick Tunnel khi `PAYMENT_DEMO_MODE=true` như thể đang nhận thanh toán thật. Link tạm thời chỉ mở dịch vụ web/scanner; dashboard cổng tại 2411 vẫn ở LAN.
+
+Nếu build scanner trước khi bật `/scanner`, chạy lại `set -a; source .env.pi; set +a; npm run build -w @smartqr/scanner` rồi `sudo systemctl restart smartqr`.
+
 Gateway cổng dùng riêng SQLite. Khởi tạo/chạy nếu dùng ESP32 hoặc GM65:
 
 ```bash

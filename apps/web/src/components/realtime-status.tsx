@@ -8,7 +8,9 @@ export function RealtimeStatus({ showIds = [], customerId = "demo-user" }: { sho
   const [events, setEvents] = useState<string[]>([]);
 
   useEffect(() => {
-    const socket = io(SOCKET_URL);
+    const apiBase = process.env.NEXT_PUBLIC_API_URL || "/backend";
+    const socketPath = apiBase === "/backend" ? "/backend/socket.io" : "/socket.io";
+    const socket = io(SOCKET_URL || undefined, { path: socketPath });
     socket.emit("join", `customer_${customerId}`);
     showIds.forEach((id) => socket.emit("join", `show_${id}`));
     socket.on("show:ticket_sold", (payload) => setEvents((items) => [`Đã bán ${payload.quantity} vé`, ...items].slice(0, 4)));

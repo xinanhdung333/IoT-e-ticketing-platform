@@ -13,7 +13,7 @@
     "dev:rental-service": "npm run dev -w @smartqr/rental-service",
     "dev:qr-service": "npm run dev -w @smartqr/qr-service",
     "start:local": "concurrently \"npm run start -w @smartqr/api\" \"npm run start -w @smartqr/web\" \"npm run start -w @smartqr/scanner\"",
-    "start:pi": "concurrently --kill-others --success first \"npm run start -w @smartqr/ticket-service\" \"npm run start -w @smartqr/rental-service\" \"npm run start -w @smartqr/qr-service\" \"npm run start -w @smartqr/api\" \"npm run start -w @smartqr/web\" \"npm run start -w @smartqr/scanner\"",
+    "start:pi": "concurrently --kill-others --success first \"PORT=3003 npm run start -w @smartqr/ticket-service\" \"PORT=3004 npm run start -w @smartqr/rental-service\" \"PORT=3005 npm run start -w @smartqr/qr-service\" \"PORT=4000 npm run start -w @smartqr/api\" \"npm run start -w @smartqr/web\" \"npm run start -w @smartqr/scanner\"",
     "gateway:init": "npm run init -w @smartqr/local-gateway",
     "build": "npm run build -w @smartqr/api && npm run build -w @smartqr/web && npm run build -w @smartqr/scanner",
     "lint": "npm run lint -w @smartqr/web",

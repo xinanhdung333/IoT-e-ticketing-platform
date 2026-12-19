@@ -42,6 +42,20 @@ function safeEqual(a, b) {
 export function createGatewayServer(store, sync, config, log = console, { configPath } = {}) {
   const dashboard = fs.readFileSync(path.join(HERE, "public", "index.html"));
   let scanSession = { active: false, started_at: null, ended_at: null };
+  const gateStatus = new Map(store.gates().map(gate => [gate.gate_id, Boolean(gate.last_seen && Date.now() - Date.parse(gate.last_seen) < 30_000)]));
+  function markGateOnline(gateId) {
+    if (gateStatus.get(gateId) !== true) log.info(`[device] ${gateId} online`);
+    gateStatus.set(gateId, true);
+  }
+  const gateMonitor = setInterval(() => {
+    const now = Date.now();
+    for (const gate of store.gates()) {
+      const online = Boolean(gate.last_seen && now - Date.parse(gate.last_seen) < 30_000);
+      if (gateStatus.get(gate.gate_id) === true && !online) log.warn(`[device] ${gate.gate_id} offline; last seen ${gate.last_seen}`);
+      gateStatus.set(gate.gate_id, online);
+    }
+  }, 5_000);
+  gateMonitor.unref();
 
   function send(res, status, body, headers = {}) {
     const payload = typeof body === "string" || Buffer.isBuffer(body) ? body : JSON.stringify(body);
@@ -86,7 +100,7 @@ export function createGatewayServer(store, sync, config, log = console, { config
       // Public, no personal data: gates use it as a heartbeat / to show Online-Offline on the OLED.
       if (req.method === "GET" && url.pathname === "/api/health") {
         const gateId = url.searchParams.get("gate_id");
-        if (gateId && gateFor(req, gateId)) store.touchGate(gateId, ip);
+        if (gateId && gateFor(req, gateId)) { store.touchGate(gateId, ip); markGateOnline(gateId); }
         const stats = store.stats();
         return send(res, 200, {
           status: "ok",
@@ -103,19 +117,6 @@ export function createGatewayServer(store, sync, config, log = console, { config
         });
       }
 
-      // LAN sensor connectivity test. This endpoint accepts telemetry only (no ticket or admin actions).
-      if (req.method === "POST" && url.pathname === "/api/telemetry/temperature") {
-        const body = await readJson(req);
-        const gateId = String(body.gate_id ?? "").trim();
-        const temperature = Number(body.temperature_c);
-        if (!gateId || !Number.isFinite(temperature) || temperature < -55 || temperature > 125) {
-          return send(res, 400, { error: "invalid_telemetry", message: "Cần gate_id và temperature_c từ -55 đến 125°C" });
-        }
-        store.touchGate(gateId, ip);
-        store.set(`temperature:${gateId}`, JSON.stringify({ gate_id: gateId, temperature_c: temperature, received_at: new Date().toISOString(), ip }));
-        return send(res, 200, { ok: true, gate_id: gateId, temperature_c: temperature, received_at: new Date().toISOString() });
-      }
-
       // The hot path for ESP32 gates. All checks hit the local SQLite file only.
       if (req.method === "POST" && url.pathname === "/api/scan") {
         const body = await readJson(req);
@@ -125,6 +126,7 @@ export function createGatewayServer(store, sync, config, log = console, { config
         if (!gateFor(req, gateId) && !isAdmin(req)) return send(res, 401, { valid: false, code: "gate_unauthorized", message: "Sai X-Gate-Key hoặc cổng chưa khai báo", oled: ["SAI KHOA CONG", gateId.slice(0, 20)] });
         if (!scanSession.active) return send(res, 423, { valid: false, code: "scan_closed", message: "Ca quét đang đóng. Hãy bắt đầu ca quét trên dashboard trước." });
         store.touchGate(gateId, ip);
+        markGateOnline(gateId);
         let result = store.check(qr, gateId, { consume: true });
         if (result.code === "not_in_list" && await sync.refreshTicketsIfStale()) {
           // Ticket sold after our last pull: we just refreshed, so check again (the failed attempt stays in the log).
@@ -155,13 +157,16 @@ export function createGatewayServer(store, sync, config, log = console, { config
 
       if (req.method === "GET" && url.pathname === "/api/stats") return send(res, 200, { ...store.stats(), scan_session: scanSession, server_gate_id: config.server_gate_id, server_online: sync.online, sync_enabled: sync.enabled, api_link_enabled: sync.apiEnabled, gates_configured: config.gates.map(gate => ({ id: gate.id, name: gate.name ?? gate.id, ip: gate.ip ?? null })) });
       if (req.method === "GET" && url.pathname === "/api/gates") return send(res, 200, store.gates());
-      if (req.method === "GET" && url.pathname === "/api/telemetry/temperature") {
-        return send(res, 200, config.gates.map(gate => {
-          const raw = store.get(`temperature:${gate.id}`);
-          return raw ? JSON.parse(raw) : { gate_id: gate.id, temperature_c: null, received_at: null };
-        }));
+      if (req.method === "GET" && url.pathname === "/api/devices") {
+        const seen = new Map(store.gates().map(gate => [gate.gate_id, gate]));
+        return send(res, 200, config.gates.map(gate => ({ gate_id: gate.id, name: gate.name ?? gate.id, configured: true, ...(seen.get(gate.id) ?? {}) })));
       }
-      if (req.method === "GET" && url.pathname === "/api/scans") return send(res, 200, store.recentScans({ gate: url.searchParams.get("gate") ?? "", limit: url.searchParams.get("limit") }));
+      if (req.method === "GET" && url.pathname === "/api/system") {
+        const interfaces = Object.entries(os.networkInterfaces()).flatMap(([name, items]) => (items ?? []).filter(item => !item.internal).map(item => ({ name, address: item.address, family: item.family, mac: item.mac, netmask: item.netmask, cidr: item.cidr })));
+        return send(res, 200, { hostname: os.hostname(), platform: `${os.type()} ${os.release()}`, uptime_seconds: os.uptime(), server_time: new Date().toISOString(), timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, interfaces, gateway_port: config.port, api_url: config.api_url ?? null, server_gate_id: config.server_gate_id ?? null, server_online: sync.online, sync_enabled: sync.enabled });
+      }
+      if (req.method === "GET" && url.pathname === "/api/system-logs") return send(res, 200, store.systemLogs({ limit: url.searchParams.get("limit"), beforeId: url.searchParams.get("before_id") }));
+      if (req.method === "GET" && url.pathname === "/api/scans") return send(res, 200, store.recentScans({ gate: url.searchParams.get("gate") ?? "", limit: url.searchParams.get("limit"), beforeId: url.searchParams.get("before_id") }));
       if (req.method === "GET" && url.pathname === "/api/tickets") return send(res, 200, store.searchTickets({ q: url.searchParams.get("q") ?? "", status: url.searchParams.get("status") ?? "", limit: url.searchParams.get("limit") }));
       if (req.method === "POST" && url.pathname === "/api/lookup") {
         const body = await readJson(req);
@@ -321,12 +326,17 @@ async function main(argv) {
   if (command === "demo-seed") return cmdDemoSeed(config, Number(argv.find(arg => /^\d+$/.test(arg)) ?? 20));
 
   const store = new GatewayStore(config.db_path);
-  const sync = new SyncWorker(store, config, console);
+  const persistentLog = Object.fromEntries(["info", "warn", "error"].map(level => [level, (...args) => {
+    const message = args.map(value => value instanceof Error ? value.stack ?? value.message : typeof value === "string" ? value : JSON.stringify(value)).join(" ");
+    try { store.appendSystemLog(level, message); } catch {}
+    console[level](...args);
+  }]));
+  const sync = new SyncWorker(store, config, persistentLog);
   if (command === "sync") { console.log(await sync.runOnce()); store.close(); return; }
   if (command !== "start") throw new Error(`Lệnh không hợp lệ: ${command}`);
   if (!config.admin_key || config.gates.some(gate => !gate.key)) throw new Error("Thiếu admin_key hoặc key của cổng trong config. Chạy lại: node gateway.mjs init (với file mới)");
 
-  const server = createGatewayServer(store, sync, config, console, { configPath });
+  const server = createGatewayServer(store, sync, config, persistentLog, { configPath });
   server.listen(config.port, config.listen_host, () => {
     console.log(`SmartQR Laptop Gateway đang chạy cổng ${config.port}`);
     console.log(`  Dashboard: http://localhost:${config.port}`);

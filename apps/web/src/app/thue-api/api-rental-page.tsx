@@ -61,7 +61,7 @@ export default function ApiRentalPage() {
   async function runExplorer() {
     setExplorerResult("Đang gọi  API...");
     try {
-      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000"}/api/v1/qr-codes`, {
+      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL || "/backend"}/api/v1/qr-codes`, {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-API-KEY": testKey, "X-API-Explorer": "true", "Idempotency-Key": `explorer-${Date.now()}` },
         body: JSON.stringify({
