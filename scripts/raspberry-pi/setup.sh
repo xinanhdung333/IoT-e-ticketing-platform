@@ -24,7 +24,20 @@ if ! command -v node >/dev/null || [[ "$(node -p 'Number(process.versions.node.s
 fi
 sudo systemctl enable --now postgresql redis-server
 
-DB_PASSWORD="$(openssl rand -hex 24)"
+ENV_FILE="$ROOT_DIR/.env.pi"
+if [[ -f "$ENV_FILE" ]]; then
+  DATABASE_URL_VALUE="$(sed -n 's/^DATABASE_URL=//p' "$ENV_FILE" | head -n 1)"
+  if [[ -z "$DATABASE_URL_VALUE" ]]; then
+    echo "$ENV_FILE exists but DATABASE_URL is missing; refusing to rotate the PostgreSQL password." >&2
+    exit 1
+  fi
+  DB_PASSWORD="$(node -e 'const u = new URL(process.argv[1]); if (u.protocol !== "postgresql:" || u.username !== "smartqr" || u.hostname !== "127.0.0.1" || u.port !== "5432" || u.pathname !== "/smartqr") process.exit(2); process.stdout.write(decodeURIComponent(u.password));' "$DATABASE_URL_VALUE")" || {
+    echo "DATABASE_URL in $ENV_FILE must point to the local smartqr database." >&2
+    exit 1
+  }
+else
+  DB_PASSWORD="$(openssl rand -hex 24)"
+fi
 sudo -u postgres psql -v ON_ERROR_STOP=1 -v dbpass="$DB_PASSWORD" <<'SQL'
 SELECT format('CREATE ROLE smartqr LOGIN PASSWORD %L', :'dbpass') WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'smartqr')\gexec
 SELECT format('ALTER ROLE smartqr WITH PASSWORD %L', :'dbpass')\gexec
@@ -35,7 +48,6 @@ cd "$ROOT_DIR"
 npm ci
 npm run db:generate
 
-ENV_FILE="$ROOT_DIR/.env.pi"
 if [[ ! -f "$ENV_FILE" ]]; then
   cat > "$ENV_FILE" <<EOF
 NODE_ENV=production
