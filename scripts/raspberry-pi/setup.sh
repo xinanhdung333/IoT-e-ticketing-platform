@@ -38,11 +38,15 @@ if [[ -f "$ENV_FILE" ]]; then
 else
   DB_PASSWORD="$(openssl rand -hex 24)"
 fi
-sudo -u postgres psql -v ON_ERROR_STOP=1 -v dbpass="$DB_PASSWORD" <<'SQL'
+sudo -u postgres psql -p 5432 -v ON_ERROR_STOP=1 -v dbpass="$DB_PASSWORD" <<'SQL'
 SELECT format('CREATE ROLE smartqr LOGIN PASSWORD %L', :'dbpass') WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'smartqr')\gexec
-SELECT format('ALTER ROLE smartqr WITH PASSWORD %L', :'dbpass')\gexec
+SELECT format('ALTER ROLE smartqr WITH LOGIN PASSWORD %L', :'dbpass')\gexec
 SELECT 'CREATE DATABASE smartqr OWNER smartqr' WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'smartqr')\gexec
 SQL
+PGPASSWORD="$DB_PASSWORD" psql -h 127.0.0.1 -p 5432 -U smartqr -d smartqr -v ON_ERROR_STOP=1 -c 'SELECT 1' >/dev/null || {
+  echo "PostgreSQL TCP login failed for smartqr at 127.0.0.1:5432. Check that the running cluster listens on port 5432 and that DATABASE_URL in $ENV_FILE points to it." >&2
+  exit 1
+}
 
 cd "$ROOT_DIR"
 npm ci
