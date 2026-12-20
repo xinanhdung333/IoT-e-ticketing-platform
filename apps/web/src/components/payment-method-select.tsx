@@ -11,13 +11,13 @@ const methods: Array<{
   icon: typeof CreditCard;
 }> = [
   { value: "payos_demo", label: "PayOS demo", description: "Thanh toán mô phỏng", icon: CreditCard },
-  { value: "momo", label: "MoMo sandbox", description: "Tao payUrl bang HMAC MoMo", icon: Smartphone }
+  { value: "momo", label: "MoMo sandbox", description: "Tạo payUrl bằng HMAC MoMo", icon: Smartphone }
 ];
 
 export function PaymentMethodSelect({ value, onChange }: { value: PaymentMethod | null; onChange: (value: PaymentMethod) => void }) {
   return (
     <div className="grid gap-2">
-      <p className="text-xs font-medium uppercase tracking-wide text-zinc-500">Phuong thuc thanh toan</p>
+      <p className="text-xs font-medium uppercase tracking-wide text-zinc-500">Phương thức thanh toán</p>
       <div className="grid gap-2 sm:grid-cols-2">
         {methods.map((method) => {
           const Icon = method.icon;

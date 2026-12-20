@@ -360,6 +360,7 @@ async function main() {
     });
   }
 
+  const demoShowStartsAt = new Date(Date.now() + 1000 * 60 * 60 * 24 * 14);
   await prisma.show.upsert({
     where: { slug: "dem-nhac-abc" },
     update: {},
@@ -371,7 +372,8 @@ async function main() {
       bannerUrl: "https://images.unsplash.com/photo-1501386761578-eac5c94b800a?auto=format&fit=crop&w=1600&q=80",
       themeColor: "#18181b",
       location: "Nhà hát Hòa Bình, TP.HCM",
-      startAt: new Date(Date.now() + 1000 * 60 * 60 * 24 * 14),
+      startAt: demoShowStartsAt,
+      endAt: new Date(demoShowStartsAt.getTime() + 4 * 60 * 60 * 1000),
       ticketPrice: 100000,
       totalTickets: 500,
       payoutAccount: { bank: "DEMO Bank", account: "0123456789", name: "SMARTQR DEMO" }

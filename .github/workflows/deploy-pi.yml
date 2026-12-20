@@ -1,0 +1,26 @@
+name: Deploy SmartQR to Raspberry Pi
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: smartqr-raspberry-pi-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: [self-hosted, linux, ARM64, smartqr-pi]
+    timeout-minutes: 60
+    steps:
+      - name: Check out deployment script
+        uses: actions/checkout@v6
+
+      - name: Deploy on Pi
+        env:
+          SMARTQR_APP_DIR: ${{ vars.SMARTQR_APP_DIR }}
+        run: bash scripts/raspberry-pi/deploy.sh

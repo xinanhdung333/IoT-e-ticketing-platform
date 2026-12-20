@@ -86,7 +86,7 @@ Trang gateway ở `http://<PI_IP>:2411`; giữ nguyên `gateway-config.json`, SQ
 
 ```bash
 git pull
-npm ci
+npm ci --include=dev
 npm run db:generate
 set -a; source .env.pi; set +a
 npm run db:migrate:deploy
@@ -100,3 +100,20 @@ sudo systemctl restart smartqr
 ```
 
 Sao lưu PostgreSQL bằng `pg_dump` và sao lưu `apps/local-gateway/data/` cùng `.env.pi` ở nơi an toàn. Không đưa `.env.pi`, database dump hay gate keys lên Git.
+
+## GitHub Actions deployment to Raspberry Pi
+
+`.github/workflows/deploy-pi.yml` deploys after a push to `main` and can also be run manually. It uses a self-hosted GitHub Actions runner on the Pi, so no inbound SSH port is needed. Run the runner as the same Linux user that owns the repository and `.env.pi`.
+
+1. In GitHub, open **Settings → Actions → Runners → New self-hosted runner**. Select Linux ARM64, follow GitHub's install/configure commands, and add the custom label `smartqr-pi`. Install and start the runner with GitHub's `svc.sh` commands so it stays online after SSH closes or the Pi restarts.
+2. The deploy script expects the repository at `~/IoT-e-ticketing-platform`. If it is elsewhere, add a repository Actions variable named `SMARTQR_APP_DIR` with the absolute path.
+3. Allow the runner user to restart only SmartQR without an interactive sudo prompt:
+
+   ```bash
+   PI_USER="$(id -un)"
+   printf '%s ALL=(root) NOPASSWD: /usr/bin/systemctl restart smartqr.service, /usr/bin/systemctl is-active --quiet smartqr.service\n' "$PI_USER" | sudo tee /etc/sudoers.d/smartqr-actions >/dev/null
+   sudo chmod 0440 /etc/sudoers.d/smartqr-actions
+   sudo visudo -cf /etc/sudoers.d/smartqr-actions
+   ```
+
+The action fast-forwards the Pi checkout, installs build dependencies, applies database migrations, builds all six apps, then restarts `smartqr.service`. It keeps `.env.pi` on the Pi and stops if other tracked local edits are present.

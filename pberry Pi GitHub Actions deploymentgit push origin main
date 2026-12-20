@@ -1,0 +1,7 @@
+ .github/workflows/deploy-pi.yml                   | 26 [32m++++++++++++[m
+ apps/web/src/app/e/[slug]/buy-form.tsx            | 30 [32m+++++++[m[31m-------[m
+ apps/web/src/components/payment-method-select.tsx |  4 [32m+[m[31m-[m
+ docs/RASPBERRY_PI_4.md                            | 19 [32m++++++++[m[31m-[m
+ packages/database/prisma/seed.ts                  |  4 [32m+[m[31m-[m
+ scripts/raspberry-pi/deploy.sh                    | 49 [32m+++++++++++++++++++++++[m
+ 6 files changed, 113 insertions(+), 19 deletions(-)
