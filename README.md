@@ -81,7 +81,7 @@ Copy-Item apps\api\.env.example apps\api\.env
 npm run db:setup
 npm run dev
 ```
-
+tiengion
 `db:setup` sinh Prisma Client, chạy migration ở chế độ phát triển và nạp dữ liệu mẫu. `npm run dev` chạy web và API chính. Để bật các service chuyên biệt, mở thêm terminal cho từng lệnh:
 
 ```bash
