@@ -5,6 +5,7 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 APP_USER="${SUDO_USER:-$USER}"
 NODE_MAJOR=22
 PI_IP="${PI_IP:-$(hostname -I | awk '{print $1}')}"
+PUBLIC_ORIGIN="${PUBLIC_ORIGIN:-https://smartqr.tiengion333.trade}"
 if [[ -z "$PI_IP" ]]; then
   echo "Could not detect the Pi LAN address. Re-run with PI_IP=192.168.x.x." >&2
   exit 1
@@ -57,8 +58,8 @@ INTERNAL_SERVICE_TOKEN=$(openssl rand -hex 32)
 PAYMENT_DEMO_MODE=false
 PAYOS_RECEIVER_BANK_NAME=MB
 PAYOS_RECEIVER_ACCOUNT_NUMBER=
-WEB_ORIGIN=http://${PI_IP}:3000
-SCANNER_ORIGIN=http://${PI_IP}:3100
+WEB_ORIGIN=${PUBLIC_ORIGIN}
+SCANNER_ORIGIN=${PUBLIC_ORIGIN}
 NEXT_PUBLIC_API_URL=
 NEXT_PUBLIC_SOCKET_URL=
 NEXT_PUBLIC_SCANNER_URL=/scanner
@@ -91,11 +92,11 @@ sed -i "s|^DATABASE_URL=.*|DATABASE_URL=${DATABASE_URL}|" "$ENV_FILE"
 echo "Updated DATABASE_URL in $ENV_FILE to match the PostgreSQL role."
 ENV_UPDATED=0
 if [[ "$WEB_ORIGIN" == http://localhost:* || "$WEB_ORIGIN" == http://127.0.0.1:* ]]; then
-  WEB_ORIGIN="http://${PI_IP}:3000"
+  WEB_ORIGIN="$PUBLIC_ORIGIN"
   ENV_UPDATED=1
 fi
 if [[ "$SCANNER_ORIGIN" == http://localhost:* || "$SCANNER_ORIGIN" == http://127.0.0.1:* ]]; then
-  SCANNER_ORIGIN="http://${PI_IP}:3100"
+  SCANNER_ORIGIN="$PUBLIC_ORIGIN"
   ENV_UPDATED=1
 fi
 if [[ -n "$NEXT_PUBLIC_SOCKET_URL" ]]; then
@@ -115,7 +116,7 @@ if [[ "${NEXT_BASE_PATH:-}" != /scanner ]]; then
   ENV_UPDATED=1
 fi
 if [[ "$NEXT_PUBLIC_SCANNER_URL" == http://localhost:* || "$NEXT_PUBLIC_SCANNER_URL" == http://127.0.0.1:* ]]; then
-  NEXT_PUBLIC_SCANNER_URL="http://${PI_IP}:3100"
+  NEXT_PUBLIC_SCANNER_URL="/scanner"
   ENV_UPDATED=1
 fi
 if [[ "$API_PUBLIC_URL" != /backend ]]; then
