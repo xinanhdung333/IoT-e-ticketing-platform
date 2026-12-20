@@ -116,4 +116,4 @@ Sao lưu PostgreSQL bằng `pg_dump` và sao lưu `apps/local-gateway/data/` cù
    sudo visudo -cf /etc/sudoers.d/smartqr-actions
    ```
 
-The action fast-forwards the Pi checkout, installs build dependencies, applies database migrations, builds all six apps, then restarts `smartqr.service`. It keeps `.env.pi` on the Pi and stops if other tracked local edits are present.
+The action fast-forwards the Pi checkout and deploys only what changed. It runs `npm ci` when a package manifest/lockfile changes or dependencies are missing, regenerates Prisma when needed, applies migrations only when Prisma schema/migration files change, and builds only affected workspaces. Shared packages, TypeScript configuration, or dependency changes trigger a full build. Documentation-only changes skip builds and service restart. The action keeps `.env.pi` on the Pi and stops if other tracked local edits are present.

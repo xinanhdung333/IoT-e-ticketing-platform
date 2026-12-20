@@ -70,7 +70,7 @@ Khởi động PostgreSQL và Redis trước (có thể dùng Docker chỉ cho h
 docker compose up -d postgres redis
 npm install
 ```
-
+ưemhfjf,sbgks,d
 Tạo file môi trường cho API từ mẫu, rồi điều chỉnh kết nối database/cache nếu cần:
 
 ```powershell
