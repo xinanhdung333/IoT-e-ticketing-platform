@@ -25,19 +25,7 @@ fi
 sudo systemctl enable --now postgresql redis-server
 
 ENV_FILE="$ROOT_DIR/.env.pi"
-if [[ -f "$ENV_FILE" ]]; then
-  DATABASE_URL_VALUE="$(sed -n 's/^DATABASE_URL=//p' "$ENV_FILE" | head -n 1)"
-  if [[ -z "$DATABASE_URL_VALUE" ]]; then
-    echo "$ENV_FILE exists but DATABASE_URL is missing; refusing to rotate the PostgreSQL password." >&2
-    exit 1
-  fi
-  DB_PASSWORD="$(node -e 'const u = new URL(process.argv[1]); if (u.protocol !== "postgresql:" || u.username !== "smartqr" || u.hostname !== "127.0.0.1" || u.port !== "5432" || u.pathname !== "/smartqr") process.exit(2); process.stdout.write(decodeURIComponent(u.password));' "$DATABASE_URL_VALUE")" || {
-    echo "DATABASE_URL in $ENV_FILE must point to the local smartqr database." >&2
-    exit 1
-  }
-else
-  DB_PASSWORD="$(openssl rand -hex 24)"
-fi
+DB_PASSWORD="$(openssl rand -hex 24)"
 sudo -u postgres psql -p 5432 -v ON_ERROR_STOP=1 -v dbpass="$DB_PASSWORD" <<'SQL'
 SELECT format('CREATE ROLE smartqr LOGIN PASSWORD %L', :'dbpass') WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'smartqr')\gexec
 SELECT format('ALTER ROLE smartqr WITH LOGIN PASSWORD %L', :'dbpass')\gexec
@@ -47,9 +35,11 @@ PGPASSWORD="$DB_PASSWORD" psql -h 127.0.0.1 -p 5432 -U smartqr -d smartqr -v ON_
   echo "PostgreSQL TCP login failed for smartqr at 127.0.0.1:5432. Check that the running cluster listens on port 5432 and that DATABASE_URL in $ENV_FILE points to it." >&2
   exit 1
 }
+echo "PostgreSQL TCP login verified for smartqr at 127.0.0.1:5432."
 
 cd "$ROOT_DIR"
-npm ci
+# The Pi builds Nest and Next apps in production mode; their CLIs are devDependencies.
+npm ci --include=dev
 npm run db:generate
 
 if [[ ! -f "$ENV_FILE" ]]; then
@@ -98,6 +88,7 @@ set +a
 DATABASE_URL="$(node -e 'process.stdout.write(`postgresql://smartqr:${encodeURIComponent(process.argv[1])}@127.0.0.1:5432/smartqr?schema=public`)' "$DB_PASSWORD")"
 export DATABASE_URL
 sed -i "s|^DATABASE_URL=.*|DATABASE_URL=${DATABASE_URL}|" "$ENV_FILE"
+echo "Updated DATABASE_URL in $ENV_FILE to match the PostgreSQL role."
 ENV_UPDATED=0
 if [[ "$WEB_ORIGIN" == http://localhost:* || "$WEB_ORIGIN" == http://127.0.0.1:* ]]; then
   WEB_ORIGIN="http://${PI_IP}:3000"
@@ -146,7 +137,7 @@ if ! grep -q '^NEXT_BASE_PATH=' "$ENV_FILE"; then
   echo 'NEXT_BASE_PATH=/scanner' >> "$ENV_FILE"
 fi
 
-npm run db:migrate:deploy
+DATABASE_URL="$DATABASE_URL" npm run db:migrate:deploy
 npm run build -w @smartqr/api
 npm run build -w @smartqr/ticket-service
 npm run build -w @smartqr/rental-service
