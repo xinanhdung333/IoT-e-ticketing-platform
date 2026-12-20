@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   deploy:
-    runs-on: [self-hosted, linux, ARM64, smartqr-pi]
+    runs-on: [self-hosted, Linux, ARM64]
     timeout-minutes: 60
     steps:
       - name: Check out deployment script
