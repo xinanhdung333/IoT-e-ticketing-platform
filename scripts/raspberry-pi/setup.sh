@@ -91,8 +91,13 @@ if grep -q '^PAYMENT_DEMO_MODE=true$' "$ENV_FILE"; then
 fi
 
 set -a
-source "$ENV_FILE"
+source <(sed '/^DATABASE_URL=/d' "$ENV_FILE")
 set +a
+# Rebuild the URL from the exact password used above, so shell expansion or URL escaping
+# in an existing .env.pi cannot make Prisma use credentials different from PostgreSQL.
+DATABASE_URL="$(node -e 'process.stdout.write(`postgresql://smartqr:${encodeURIComponent(process.argv[1])}@127.0.0.1:5432/smartqr?schema=public`)' "$DB_PASSWORD")"
+export DATABASE_URL
+sed -i "s|^DATABASE_URL=.*|DATABASE_URL=${DATABASE_URL}|" "$ENV_FILE"
 ENV_UPDATED=0
 if [[ "$WEB_ORIGIN" == http://localhost:* || "$WEB_ORIGIN" == http://127.0.0.1:* ]]; then
   WEB_ORIGIN="http://${PI_IP}:3000"
