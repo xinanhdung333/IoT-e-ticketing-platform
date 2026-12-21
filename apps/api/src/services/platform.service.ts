@@ -720,7 +720,7 @@ export class PlatformService {
     return publicShow;
   }
 
-  async buyTickets(slug: string, buyer: { buyer_name: string; buyer_email: string; buyer_phone: string; buyer_note?: string; quantity: number; payment_method?: "payos_demo" | "momo"; ticket_tier?: string }) {
+  async buyTickets(slug: string, buyer: { buyer_name: string; buyer_email: string; buyer_phone: string; buyer_note?: string; quantity: number; payment_method?: "payos_demo" | "momo" | "demo_no_gateway"; ticket_tier?: string }) {
     const paymentMethod = buyer.payment_method ?? "payos_demo";
     const buyerName = buyer.buyer_name.trim();
     const buyerEmail = buyer.buyer_email.trim().toLowerCase();
@@ -801,6 +801,17 @@ export class PlatformService {
     if (reservation.totalAmount === 0) {
       await this.markTicketOrderPaid(reservation.order.id);
       return { payment_url: freeTicketAccessUrl(reservation.order.id, reservation.showEndsAt), order_id: reservation.order.id, status: "PAID" };
+    }
+    if (paymentMethod === "demo_no_gateway") {
+      if (process.env.DEMO_TICKET_PURCHASE_ENABLED !== "true") {
+        await this.releaseTicketReservation(reservation.order.id);
+        throw new ForbiddenException("Demo ticket purchase is disabled");
+      }
+      const paidOrder = await this.markTicketOrderPaid(reservation.order.id);
+      if (!paidOrder || paidOrder.status !== TicketOrderStatus.PAID) {
+        throw new ForbiddenException("Demo ticket order could not be completed");
+      }
+      return { payment_url: await this.signedPaymentAccessUrl(reservation.order.id, "ticket"), order_id: reservation.order.id, status: "PAID" };
     }
     if (paymentMethod === "payos_demo" && (process.env.NODE_ENV === "production" || process.env.PAYMENT_DEMO_MODE !== "true")) {
       await this.releaseTicketReservation(reservation.order.id);

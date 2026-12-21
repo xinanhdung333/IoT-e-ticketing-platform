@@ -1,6 +1,6 @@
 ﻿"use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AlertCircle, CheckCircle2, Ticket } from "lucide-react";
 import { API_URL, api, money } from "@/lib/api";
 import { PaymentMethod, PaymentMethodSelect } from "@/components/payment-method-select";
@@ -16,6 +16,8 @@ export function BuyForm({ slug, price, tiers = [], ctaLabel = "Mua vé ngay", pr
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState("");
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("payos_demo");
+  const formRef = useRef<HTMLFormElement>(null);
+  const demoPurchaseEnabled = process.env.NEXT_PUBLIC_DEMO_TICKET_PURCHASE_ENABLED === "true";
   const [clock, setClock] = useState(() => Date.now());
   useEffect(() => {
     if (preview) return;
@@ -42,7 +44,7 @@ export function BuyForm({ slug, price, tiers = [], ctaLabel = "Mua vé ngay", pr
     return () => window.removeEventListener("hashchange", syncHash);
   }, [tiers]);
 
-  async function submit(formData: FormData) {
+  async function submit(formData: FormData, paymentOverride?: "demo_no_gateway") {
     setMessage("");
     if (saleState !== "open") return;
     const buyerName = String(formData.get("buyer_name") ?? "").trim();
@@ -55,14 +57,14 @@ export function BuyForm({ slug, price, tiers = [], ctaLabel = "Mua vé ngay", pr
     if (!Number.isInteger(quantity) || quantity < 1 || quantity > 10) { setMessage("Số vé mỗi lần mua phải từ 1 đến 10."); return; }
     setLoading(true);
     try {
-      const result = await api<{ payment_url: string }>(`/e/${slug}/buy`, { method: "POST", body: JSON.stringify({ buyer_name: buyerName, buyer_email: email, buyer_phone: buyerPhone, buyer_note: buyerNote, quantity, ticket_tier: selectedTier.id, payment_method: selectedPrice === 0 ? undefined : paymentMethod }) });
+      const result = await api<{ payment_url: string }>(`/e/${slug}/buy`, { method: "POST", body: JSON.stringify({ buyer_name: buyerName, buyer_email: email, buyer_phone: buyerPhone, buyer_note: buyerNote, quantity, ticket_tier: selectedTier.id, payment_method: selectedPrice === 0 ? undefined : paymentOverride ?? paymentMethod }) });
       window.location.href = result.payment_url;
     } catch (error) { setMessage(error instanceof Error ? error.message : "Không tạo được link thanh toán. Vui lòng thử lại."); }
     finally { setLoading(false); }
   }
 
   return (
-    <form action={preview ? undefined : submit} onSubmit={event => { if (preview) event.preventDefault(); }} className="grid gap-2.5 rounded-xl border border-zinc-200 bg-white p-3 text-zinc-950 shadow-sm sm:p-4">
+    <form ref={formRef} action={preview ? undefined : submit} onSubmit={event => { if (preview) event.preventDefault(); }} className="grid gap-2.5 rounded-xl border border-zinc-200 bg-white p-3 text-zinc-950 shadow-sm sm:p-4">
       <div className="-mx-3 -mt-3 rounded-t-xl bg-zinc-950 px-3 py-2.5 text-white sm:-mx-4 sm:-mt-4 sm:px-4">
         <div className="flex items-center justify-between gap-3"><div><p className="text-[10px] font-semibold uppercase tracking-[.16em] text-fuchsia-400">Vé điện tử · QR check-in</p><h2 className="mt-1 text-sm font-semibold tracking-tight">{promotionMode ? "Nhận mã QR ưu đãi" : "Giá vé từ"}</h2></div>{!promotionMode && <p className="text-right text-xl font-bold tracking-tight">{money(Math.min(...availableTiers.map(tier => tier.effectivePrice ?? tier.price)))} <span className="text-xs font-normal text-zinc-400">/ vé</span></p>}</div>
       </div>
@@ -76,6 +78,7 @@ export function BuyForm({ slug, price, tiers = [], ctaLabel = "Mua vé ngay", pr
       {selectedTier.price > 0 && <PaymentMethodSelect value={paymentMethod} onChange={setPaymentMethod} />}
       {!promotionMode && <div className="flex justify-between border-t border-dashed border-zinc-200 pt-2.5 text-sm"><span>{selectedPrice === 0 ? "Vé miễn phí" : "Tổng thanh toán"}</span><b className="text-fuchsia-700">{selectedTier.originalPrice && selectedPrice < selectedTier.originalPrice && <span className="mr-2 text-xs font-normal text-zinc-400 line-through">{money(selectedTier.originalPrice * quantity)}</span>}{money(selectedPrice * quantity)}</b></div>}
       <button type={preview ? "button" : "submit"} disabled={loading || saleState !== "open"} className="btn btn-primary w-full">{loading ? "Đang xử lý…" : saleState === "upcoming" ? "Chưa mở bán" : saleState === "closed" ? "Đã đóng bán" : promotionMode ? "Nhận QR ưu đãi" : selectedPrice === 0 ? "Nhận vé miễn phí" : ctaLabel}</button>
+      {!preview && demoPurchaseEnabled && selectedPrice > 0 && <button type="button" disabled={loading || saleState !== "open"} onClick={() => { if (formRef.current?.reportValidity()) void submit(new FormData(formRef.current), "demo_no_gateway"); }} className="btn w-full border border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100">{loading ? "Đang tạo vé demo…" : "Mua demo không qua cổng thanh toán"}</button>}
     </form>
   );
 }

@@ -56,6 +56,8 @@ PAYMENT_LINK_SECRET=$(openssl rand -hex 32)
 PAYOS_WEBHOOK_SECRET=$(openssl rand -hex 32)
 INTERNAL_SERVICE_TOKEN=$(openssl rand -hex 32)
 PAYMENT_DEMO_MODE=false
+DEMO_TICKET_PURCHASE_ENABLED=false
+NEXT_PUBLIC_DEMO_TICKET_PURCHASE_ENABLED=false
 PAYOS_RECEIVER_BANK_NAME=MB
 PAYOS_RECEIVER_ACCOUNT_NUMBER=
 WEB_ORIGIN=${PUBLIC_ORIGIN}
@@ -85,6 +87,8 @@ fi
 set -a
 source <(sed '/^DATABASE_URL=/d' "$ENV_FILE")
 set +a
+DEMO_TICKET_PURCHASE_ENABLED="${DEMO_TICKET_PURCHASE_ENABLED:-false}"
+NEXT_PUBLIC_DEMO_TICKET_PURCHASE_ENABLED="${NEXT_PUBLIC_DEMO_TICKET_PURCHASE_ENABLED:-false}"
 # Rebuild the URL from the exact password used above, so shell expansion or URL escaping
 # in an existing .env.pi cannot make Prisma use credentials different from PostgreSQL.
 DATABASE_URL="$(node -e 'process.stdout.write(`postgresql://smartqr:${encodeURIComponent(process.argv[1])}@127.0.0.1:5432/smartqr?schema=public`)' "$DB_PASSWORD")"
@@ -124,7 +128,7 @@ if [[ "$API_PUBLIC_URL" != /backend ]]; then
   API_PUBLIC_URL="/backend"
   ENV_UPDATED=1
 fi
-export WEB_ORIGIN SCANNER_ORIGIN NEXT_PUBLIC_API_URL NEXT_PUBLIC_SOCKET_URL NEXT_PUBLIC_SCANNER_URL NEXT_BASE_PATH API_PUBLIC_URL
+export WEB_ORIGIN SCANNER_ORIGIN NEXT_PUBLIC_API_URL NEXT_PUBLIC_SOCKET_URL NEXT_PUBLIC_SCANNER_URL NEXT_BASE_PATH API_PUBLIC_URL DEMO_TICKET_PURCHASE_ENABLED NEXT_PUBLIC_DEMO_TICKET_PURCHASE_ENABLED
 if [[ "$ENV_UPDATED" == 1 ]]; then
   sed -i \
     -e "s|^WEB_ORIGIN=.*|WEB_ORIGIN=${WEB_ORIGIN}|" \

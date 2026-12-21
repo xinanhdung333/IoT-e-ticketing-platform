@@ -116,7 +116,7 @@ export class BuyTicketDto {
   @IsString() @IsNotEmpty() @Matches(/^[0-9+().\-\s]{9,20}$/) buyer_phone!: string;
   @IsOptional() @IsString() @MaxLength(500) buyer_note?: string;
   @IsInt() @Min(1) @Max(10) quantity!: number;
-  @IsOptional() @IsIn(["payos_demo", "momo"]) payment_method?: "payos_demo" | "momo";
+  @IsOptional() @IsIn(["payos_demo", "momo", "demo_no_gateway"]) payment_method?: "payos_demo" | "momo" | "demo_no_gateway";
   @IsOptional() @IsString() @Matches(/^[a-z0-9-]{1,40}$/) ticket_tier?: string;
 }
 
