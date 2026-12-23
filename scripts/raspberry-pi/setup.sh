@@ -7,14 +7,17 @@ NODE_MAJOR=22
 PI_IP="${PI_IP:-$(hostname -I | awk '{print $1}')}"
 PUBLIC_ORIGIN="${PUBLIC_ORIGIN:-https://smartqr.tiengion333.trade}"
 if [[ -z "$PI_IP" ]]; then
-  echo "Could not detect the Pi LAN address. Re-run with PI_IP=192.168.x.x." >&2
+  echo "Could not detect the host address. Re-run with PI_IP=<server-ip>." >&2
   exit 1
 fi
 
-if [[ "$(uname -m)" != "aarch64" ]]; then
-  echo "Install Raspberry Pi OS 64-bit (aarch64) before running this script." >&2
-  exit 1
-fi
+case "$(uname -m)" in
+  aarch64|x86_64) ;;
+  *)
+    echo "SmartQR native setup requires a 64-bit Linux host (aarch64 or x86_64)." >&2
+    exit 1
+    ;;
+esac
 
 echo "Installing native SmartQR dependencies..."
 sudo apt-get update
@@ -77,7 +80,7 @@ EOF
   echo "Created $ENV_FILE. Configure the Pi LAN address and real payment credentials there before production use."
 fi
 
-echo "Using Pi LAN address ${PI_IP} for web, scanner, and API URLs."
+echo "Using host address ${PI_IP} for web, scanner, and API URLs."
 
 # This installer configures a production service; demo payments are rejected by production validation.
 if grep -q '^PAYMENT_DEMO_MODE=true$' "$ENV_FILE"; then
